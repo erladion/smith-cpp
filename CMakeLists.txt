@@ -52,10 +52,7 @@ endif()
 
 # Settings every library and app here builds with.
 add_library(smith_settings INTERFACE)
-target_compile_definitions(smith_settings INTERFACE
-  SMITH_VERSION="${PROJECT_VERSION}"
-  QT_NO_KEYWORDS
-)
+target_compile_definitions(smith_settings INTERFACE QT_NO_KEYWORDS)
 target_compile_options(smith_settings INTERFACE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 if(SMITH_SANITIZE)
   target_compile_options(smith_settings INTERFACE -fsanitize=${SMITH_SANITIZE} -fno-omit-frame-pointer)
@@ -63,6 +60,16 @@ if(SMITH_SANITIZE)
 endif()
 # Libraries are included as "core/...", "tui/..." and "frontend/...".
 target_include_directories(smith_settings INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/libs)
+
+# The version builds report (Smith::version): from `git describe` and the vX.Y.Z tags, checked at
+# every build, or PROJECT_VERSION without git.
+find_package(Git QUIET)
+set(SMITH_VERSION_HEADER ${CMAKE_BINARY_DIR}/generated/core/BuildVersion.h)
+add_custom_target(smith_version
+  COMMAND ${CMAKE_COMMAND} -DSOURCE=${PROJECT_SOURCE_DIR} -DOUT=${SMITH_VERSION_HEADER}
+          -DFALLBACK=${PROJECT_VERSION} -DGIT=${GIT_EXECUTABLE} -P ${PROJECT_SOURCE_DIR}/cmake/Version.cmake
+  BYPRODUCTS ${SMITH_VERSION_HEADER}
+  VERBATIM)
 
 add_subdirectory(libs/core)
 add_subdirectory(libs/tui)

@@ -650,6 +650,21 @@ With Qt 5.15 on Debian/Ubuntu, the terminal app needs `qtbase5-dev`. The desktop
 The binaries link Qt dynamically, so to run them on another machine, ship the Qt libraries with
 them or build against a static Qt.
 
+### Versions
+
+`smith --version`, the terminal's start box, `/help` and the desktop's sidebar show the version
+of the build. It comes from `git describe` at every build:
+
+| Version | Built from |
+|---|---|
+| `0.2.0` | The `v0.2.0` tag. |
+| `0.2.0-14-g1a2b3c4` | Commit `1a2b3c4`, 14 commits after `v0.2.0`. |
+| `0.1.0-g1a2b3c4` | Commit `1a2b3c4`, before any release tag: the version in `project()` in `CMakeLists.txt`. |
+| `...-dirty` | With uncommitted changes. |
+
+Without git (a source archive) it's the version in `project()` alone. To release, set that version
+and tag the commit with it: `git tag v0.2.0 && git push origin v0.2.0`.
+
 ### Tests
 
 ```sh

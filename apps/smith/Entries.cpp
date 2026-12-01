@@ -1,6 +1,7 @@
 #include "Entries.h"
 
 #include "core/Tool.h"
+#include "core/Version.h"
 #include "tui/Markdown.h"
 #include "tui/Text.h"
 
@@ -44,7 +45,7 @@ QList<Line> bannerLines(const Entry& banner, int width) {
   } else {
     sandbox.append(Span{"⚠ shell commands are " + banner.sandboxDescription, fg(Color::Red)});
   }
-  QList<Line> content{Line{Span{"Agent Smith", Style{.color = Color::Cyan, .bold = true}}}};
+  QList<Line> content{Line{Span{"Agent Smith", Style{.color = Color::Cyan, .bold = true}}, Span{"  " + Smith::version(), DIM}}};
   if (!banner.greeting.isEmpty()) {
     content.append(Line{Span{banner.greeting, Style{.color = Color::Green, .italic = true}}});
     content.append(Line{});

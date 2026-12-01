@@ -4,6 +4,7 @@
 #include "core/Dirs.h"
 #include "core/Permissions.h"
 #include "core/Tool.h"
+#include "core/Version.h"
 #include "core/Reasoning.h"
 #include "frontend/Folders.h"
 
@@ -183,7 +184,9 @@ QString commandHelp() {
   return "Commands (type / to see them as you type; tab completes, enter runs):\n" + lines.join('\n') +
          "\nKeys: enter sends · shift+enter, \\ then enter, or ctrl+j adds a new line · esc interrupts the agent\n"
          "      tab, while the agent works, queues the next task · shift+tab switches plan mode\n"
-         "      ↑/↓ recall earlier input · ctrl+c quits";
+         "      ↑/↓ recall earlier input · ctrl+c quits\n"
+         "smith " +
+         version();
 }
 
 QList<Suggestion> suggest(const QString& input, const CompletionContext& ctx) {

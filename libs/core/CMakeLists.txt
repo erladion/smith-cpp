@@ -38,6 +38,7 @@ add_library(smith_core STATIC
   ToolLog.cpp
   Toolchain.cpp
   Undo.cpp
+  Version.cpp
   tools/AskTool.cpp
   tools/BashTool.cpp
   tools/FileTools.cpp
@@ -48,3 +49,5 @@ add_library(smith_core STATIC
   tools/TodoTool.cpp
 )
 target_link_libraries(smith_core PUBLIC smith_settings Qt::Core Qt::Network)
+target_include_directories(smith_core PRIVATE ${CMAKE_BINARY_DIR}/generated)
+add_dependencies(smith_core smith_version)

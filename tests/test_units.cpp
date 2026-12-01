@@ -19,6 +19,7 @@
 #include "core/Think.h"
 #include "core/Tool.h"
 #include "core/ToolLog.h"
+#include "core/Version.h"
 
 #include <QProcess>
 
@@ -68,6 +69,9 @@ private Q_SLOTS:
 
   // smith --delete
   void deleteAsksFirst();
+
+  // smith --version
+  void versionNamesTheBuild();
 
   // run-later files
   void runLaterRecognisedByNameAndPlace();
@@ -551,6 +555,18 @@ void TestUnits::deleteAsksFirst() {
   QVERIFY2(doneCode == 0, qPrintable(doneErr));
   QVERIFY_MATCH(doneOut, "Deleted \"login-fix\" \\(.+\\) in /del: 1 message");
   QVERIFY(!exists(session->file()));
+}
+
+void TestUnits::versionNamesTheBuild() {
+  // A release, or the commit after one or with no tag yet, perhaps with uncommitted changes.
+  QVERIFY_MATCH(version(), "^\\d+\\.\\d+\\.\\d+(-\\d+)?(-g[0-9a-f]+)?(-dirty)?$");
+
+  QProcess process;
+  process.start(SMITH_BINARY, {"--version"});
+  process.closeWriteChannel();
+  QVERIFY(process.waitForFinished(30000));
+  QCOMPARE(process.exitCode(), 0);
+  QCOMPARE(QString::fromUtf8(process.readAllStandardOutput()).trimmed(), "smith " + version());
 }
 
 void TestUnits::runLaterRecognisedByNameAndPlace() {

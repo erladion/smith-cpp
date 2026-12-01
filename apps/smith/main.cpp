@@ -15,6 +15,7 @@
 #include "core/Session.h"
 #include "core/Skills.h"
 #include "core/ToolLog.h"
+#include "core/Version.h"
 #include "core/Themes.h"
 #include "core/Toolchain.h"
 #include "core/tools/Tools.h"
@@ -283,7 +284,7 @@ int run(QCoreApplication& app) {
     return 0;
   }
   if (parser.isSet("version")) {
-    out(QString("smith %1").arg(SMITH_VERSION));
+    out(QString("smith %1").arg(version()));
     return 0;
   }
   const LaunchOptions launch = readLaunchOptions(parser);
@@ -350,7 +351,7 @@ int run(QCoreApplication& app) {
 int main(int argc, char** argv) {
   QCoreApplication app(argc, argv);
   QCoreApplication::setApplicationName("smith");
-  QCoreApplication::setApplicationVersion(SMITH_VERSION);
+  QCoreApplication::setApplicationVersion(version());
   try {
     return run(app);
   } catch (const std::exception& error) {

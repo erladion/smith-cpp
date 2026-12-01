@@ -3,6 +3,7 @@
 #include "core/Errors.h"
 #include "core/Http.h"
 #include "core/Session.h"
+#include "core/Version.h"
 #include "Backend.h"
 #include "Window.h"
 
@@ -28,7 +29,7 @@ int main(int argc, char** argv) {
 #endif
   QGuiApplication::setApplicationName("smith");
   QGuiApplication::setApplicationDisplayName("Smith");
-  QGuiApplication::setApplicationVersion(SMITH_VERSION);
+  QGuiApplication::setApplicationVersion(version());
   QGuiApplication::setDesktopFileName("smith-desktop");
   QGuiApplication::setWindowIcon(QIcon(":/qt/qml/Smith/Desktop/icons/smith.svg"));
 

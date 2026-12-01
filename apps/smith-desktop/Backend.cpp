@@ -3,6 +3,7 @@
 #include "core/Errors.h"
 #include "core/Jobs.h"
 #include "core/Reasoning.h"
+#include "core/Version.h"
 #include "frontend/Activity.h"
 
 #include <QCoreApplication>
@@ -83,7 +84,7 @@ QStringList Backend::reasoningLevels() const {
 }
 
 QString Backend::version() const {
-  return SMITH_VERSION;
+  return Smith::version();
 }
 
 // ---- startup ----
