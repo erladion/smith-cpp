@@ -53,6 +53,7 @@ private Q_SLOTS:
   void interruptStopsFurtherApprovals();
   void loadingConversationIsntRecorded();
   void resumedHistoryIsRepaired();
+  void brokenToolArgumentsStayOutOfTheHistory();
   void everyToolCallIsLogged();
   void todoWriteAndReminder();
   void noReminderForTheUsersStepsOrAnOldList();
@@ -972,6 +973,34 @@ void TestAgent::resumedHistoryIsRepaired() {
   const QJsonObject repaired = messagesOf(m_pFake->requests()[0])[3].toObject();
   QCOMPARE(repaired.value("role").toString(), QString("tool"));
   QCOMPARE(repaired.value("tool_call_id").toString(), QString("t1"));
+}
+
+void TestAgent::brokenToolArgumentsStayOutOfTheHistory() {
+  // The model's call cut off mid-JSON: the tool says so, and the history sends "{}" in its place.
+  const QJsonObject broken{{"tool_calls", QJsonArray{QJsonObject{{"index", 0},
+                                                                 {"id", "b1"},
+                                                                 {"type", "function"},
+                                                                 {"function", QJsonObject{{"name", "read_file"}, {"arguments", "{\"path\": \"READ"}}}}}}};
+  m_pFake->setScript({FakeServer::stream({broken}, "tool_calls"), FakeServer::text("Sorry."), FakeServer::text("Still fine.")});
+  auto h = make(ApprovalDecision::Allow);
+  h->agent->send("read it", makeCancel());
+  const QJsonArray sent = messagesOf(m_pFake->requests()[1]);
+  const QJsonObject call = sent[2].toObject().value("tool_calls").toArray()[0].toObject();
+  QCOMPARE(call.value("function").toObject().value("arguments").toString(), QString("{}"));
+  QVERIFY_MATCH(sent[3].toObject().value("content").toString(), "not valid JSON: \\{\"path\": \"READ");
+
+  // A session saved before this was fixed gets the same repair when it's resumed.
+  Messages saved = {userMessage("read it"), assistantCall("b2", "read_file", {})};
+  QJsonArray calls = saved[1].value("tool_calls").toArray();
+  QJsonObject first = calls[0].toObject();
+  first["function"] = QJsonObject{{"name", "read_file"}, {"arguments", "{\"path\": "}};
+  calls[0] = first;
+  saved[1]["tool_calls"] = calls;
+  saved.append(toolMessage("b2", "Error: The arguments were not valid JSON"));
+  auto resumed = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) { options.history = saved; });
+  resumed->agent->send("go on", makeCancel());
+  const QJsonObject repaired = messagesOf(m_pFake->requests()[2])[2].toObject().value("tool_calls").toArray()[0].toObject();
+  QCOMPARE(repaired.value("function").toObject().value("arguments").toString(), QString("{}"));
 }
 
 void TestAgent::everyToolCallIsLogged() {

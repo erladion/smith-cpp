@@ -1,6 +1,7 @@
 #include "core/History.h"
 
 #include <QJsonArray>
+#include <QJsonDocument>
 #include <QSet>
 
 namespace Smith {
@@ -94,12 +95,43 @@ Message toolMessage(const QString& callId, const QString& content) {
   return Message{{"role", "tool"}, {"tool_call_id", callId}, {"content", content}};
 }
 
+QString sendableArguments(const QString& args) {
+  return QJsonDocument::fromJson(args.toUtf8()).isObject() ? args : QString("{}");
+}
+
+namespace {
+
+Message withSendableArguments(const Message& message) {
+  QJsonArray calls = message.value("tool_calls").toArray();
+  bool changed = false;
+  for (int i = 0; i < calls.size(); i++) {
+    QJsonObject call = calls[i].toObject();
+    QJsonObject function = call.value("function").toObject();
+    const QJsonValue args = function.value("arguments");
+    if (!args.isString() || sendableArguments(args.toString()) == args.toString()) {
+      continue;
+    }
+    function["arguments"] = sendableArguments(args.toString());
+    call["function"] = function;
+    calls[i] = call;
+    changed = true;
+  }
+  if (!changed) {
+    return message;
+  }
+  Message fixed = message;
+  fixed["tool_calls"] = calls;
+  return fixed;
+}
+
+} // namespace
+
 Messages repairHistory(const Messages& messages) {
   Messages out;
   for (int i = 0; i < messages.size(); i++) {
     const Message& message = messages[i];
-    out.append(message);
     const QJsonArray calls = message.value("tool_calls").toArray();
+    out.append(calls.isEmpty() ? message : withSendableArguments(message));
     if (messageRole(message) != "assistant" || calls.isEmpty()) {
       continue;
     }

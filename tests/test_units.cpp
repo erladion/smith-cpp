@@ -59,6 +59,7 @@ private Q_SLOTS:
   // connection errors
   void connectionErrorsShowCauseAndHint();
   void connectionErrorWithoutCause();
+  void serverErrorsSayHowToGetUnstuck();
 
   // the rename
   void movesOldFoldersOnce();
@@ -477,6 +478,11 @@ void TestUnits::connectionErrorsShowCauseAndHint() {
 
 void TestUnits::connectionErrorWithoutCause() {
   QVERIFY_MATCH(describeError(ConnectionError(""), "u"), "Could not reach u\\. Is the server running\\?");
+}
+
+void TestUnits::serverErrorsSayHowToGetUnstuck() {
+  QVERIFY_MATCH(describeError(ApiError(500, "Internal Server Error", {}), "u"), "^Server error\\. HTTP 500: Internal Server Error\n.*/compact.*/new");
+  QVERIFY(!describeError(ApiError(400, "bad request", {}), "u").contains("/compact"));
 }
 
 void TestUnits::movesOldFoldersOnce() {

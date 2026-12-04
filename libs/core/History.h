@@ -57,8 +57,14 @@ Message withoutImages(const Message& message);
 Message withNote(const Message& message, const QString& note);
 Message toolMessage(const QString& callId, const QString& content);
 
-// Gives every assistant tool call a matching tool result. A session saved
-// mid-turn (crash, kill) can end with unanswered calls, which servers reject.
+// A tool call's arguments as they can go back to the server: the text if it's a JSON object, else
+// "{}". Servers that parse earlier calls' arguments for the chat template fail the whole request on
+// one that doesn't parse, and so every request after it.
+QString sendableArguments(const QString& args);
+
+// Gives every assistant tool call a matching tool result and arguments that
+// parse. A session saved mid-turn (crash, kill) can end with unanswered calls,
+// which servers reject.
 Messages repairHistory(const Messages& messages);
 
 } // namespace Smith

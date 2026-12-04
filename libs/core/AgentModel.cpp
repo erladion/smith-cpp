@@ -328,7 +328,8 @@ Message Agent::assistantMessage(const StreamedResponse& response) {
     toolCalls.append(QJsonObject{
         {"id", call.id},
         {"type", "function"},
-        {"function", QJsonObject{{"name", call.name}, {"arguments", call.args.isEmpty() ? QString("{}") : call.args}}},
+        // What the model wrote goes to the tool, which says what's wrong with it; the history keeps what servers accept.
+        {"function", QJsonObject{{"name", call.name}, {"arguments", sendableArguments(call.args)}}},
     });
   }
   Message message{{"role", "assistant"}, {"content", text.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(text)}, {"tool_calls", toolCalls}};

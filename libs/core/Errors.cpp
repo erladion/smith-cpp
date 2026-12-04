@@ -59,7 +59,13 @@ QString describeError(const std::exception& error, const QString& baseUrl) {
   }
   if (const auto* api = dynamic_cast<const ApiError*>(&error)) {
     const QString status = api->status() ? QString("HTTP %1: ").arg(api->status()) : QString();
-    return QString("Server error. %1%2").arg(status, api->message());
+    QString text = QString("Server error. %1%2").arg(status, api->message());
+    // Every request resends the whole conversation, so one the server can't handle fails each time.
+    if (api->status() >= 500) {
+      text += "\nIf this keeps happening while the server is up, it may be failing on this conversation: /compact makes it smaller, "
+              "/undo drops the last turn, /new starts afresh.";
+    }
+    return text;
   }
   return errorMessage(error);
 }
