@@ -149,6 +149,7 @@ const QList<CommandSpec>& commands() {
         {"/new", "[folder]", "start a new session, here or in another folder",
          [](const QString& typed, const CompletionContext& ctx) { return completeFolder(typed, ctx.cwd); }},
         {"/clear", {}, "start a new session (same as /new)", {}},
+        {"/again", "[session]", "start a new session with this session's first message (or a named one's) to edit and send", {}},
         {"/worktree", "<task>", "give a task its own worktree: the agent works on a smith/<task> branch beside your checkout", completeTask},
         {"/worktrees", {}, "list the task worktrees: switch to one, land it or drop it", {}},
         {"/land", "[task]", "commit a task's changes and bring them to your branch (cherry-pick or merge)", completeTask},

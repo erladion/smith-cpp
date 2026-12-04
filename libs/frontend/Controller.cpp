@@ -12,6 +12,7 @@
 #include "frontend/Replay.h"
 #include "frontend/Runtime.h"
 
+#include <QFileInfo>
 #include <QLocale>
 #include <QRegularExpression>
 
@@ -314,6 +315,8 @@ void Controller::runCommand(const QString& text) {
     Q_EMIT quitRequested();
   } else if (command == "/help") {
     notice(NoticeLevel::Info, m_help ? m_help() : commandHelp());
+  } else if (command == "/again") {
+    again(arg);
   } else if (command == "/new" || command == "/clear") {
     newSession(arg);
   } else if (command == "/sessions" || command == "/resume") {
@@ -618,16 +621,16 @@ std::optional<QList<Entry>> Controller::enterProject(const QString& folder) {
   return notes;
 }
 
-void Controller::newSession(const QString& folder, const QList<Entry>& extra) {
+bool Controller::newSession(const QString& folder, const QList<Entry>& extra) {
   if (busy()) {
-    return;
+    return false;
   }
   const QString previous = m_options.sessions.currentId();
   QList<Entry> notes;
   if (!folder.isEmpty()) {
     const std::optional<QList<Entry>> entered = enterProject(folder);
     if (!entered) {
-      return;
+      return false;
     }
     notes = *entered;
   } else {
@@ -638,6 +641,30 @@ void Controller::newSession(const QString& folder, const QList<Entry>& extra) {
   notes.prepend(Entry::notice(NoticeLevel::Info,
                               QString("Started a new session%1. The previous one is %2; /sessions lists this folder's sessions.").arg(where, previous)));
   startOver(false, std::nullopt, notes + extra);
+  return true;
+}
+
+void Controller::again(const QString& which) {
+  if (busy() || !m_options.sessions.start) {
+    return;
+  }
+  std::optional<SessionStart> start;
+  try {
+    start = m_options.sessions.start(which);
+  } catch (const std::exception& error) {
+    notice(NoticeLevel::Error, errorMessage(error));
+    return;
+  }
+  if (!start || start->message.trimmed().isEmpty()) {
+    notice(NoticeLevel::Info, QString("%1 has no message to start again from.").arg(which.isEmpty() ? QString("This session") : "\"" + which + "\""));
+    return;
+  }
+  // Its own folder, unless that's this one or gone.
+  const bool elsewhere = !start->cwd.isEmpty() && start->cwd != m_project.cwd && QFileInfo(start->cwd).isDir();
+  if (newSession(elsewhere ? start->cwd : QString(),
+                 {Entry::notice(NoticeLevel::Info, "Its first message is in the input box: edit it, or press enter to send it as it is.")})) {
+    Q_EMIT inputRestored(start->message);
+  }
 }
 
 void Controller::resumeIn(const QString& folder, const QList<Entry>& extra) {

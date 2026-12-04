@@ -88,6 +88,7 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/open` | Pick a project folder: a recent one, or browse to one. |
 | `/new [folder]` | Start a new session, here or in another folder. |
 | `/clear` | Start a new session (same as `/new`). |
+| `/again [session]` | Start a new session with the first message of this session (or of another, by name or id) in the input box, to edit and send. |
 | `/plan [on\|off]` | Switch [plan mode](#plan-mode): the agent reads and plans, but changes nothing until you switch it off. |
 | `/diff` | Show what the agent changed in files this session, file by file, with the whole diff of each. |
 | `/undo` | Undo the last turn: restore the files it changed, and edit your message again. |

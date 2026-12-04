@@ -345,6 +345,15 @@ QString findSession(const QString& idOrName) {
   throw SmithError(QString("No session with the id or name \"%1\". smith --sessions lists them.").arg(idOrName));
 }
 
+std::optional<SessionStart> sessionStart(const QString& id) {
+  const QString file = sessionsDir() + "/" + id + ".jsonl";
+  if (!QFileInfo::exists(file)) {
+    return std::nullopt;
+  }
+  const Log log = readLog(file);
+  return SessionStart{log.meta.value("cwd").toString(), log.first};
+}
+
 QStringList deleteSession(const QString& id) {
   static const QRegularExpression valid(R"(^[\w.-]+$)");
   if (!valid.match(id).hasMatch()) {

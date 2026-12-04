@@ -463,6 +463,9 @@ SessionControl Runtime::sessions() {
     }
     deleteSession(id);
   };
+  control.start = [self](const QString& idOrName) {
+    return sessionStart(idOrName.isEmpty() ? self->session()->id() : findSession(idOrName));
+  };
   control.startNew = [self](const QString& model, const QString& endpoint) {
     auto next = Session::create(self->projectCwd(), model, endpoint);
     QMutexLocker lock(&self->m_mutex);

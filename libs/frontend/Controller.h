@@ -146,8 +146,10 @@ public:
 
   // ---- sessions and projects ----
 
-  // Starts a new session, in another folder if one is given; `extra` is shown after the notice.
-  void newSession(const QString& folder = {}, const QList<Entry>& extra = {});
+  // Starts a new session, in another folder if one is given; `extra` is shown after the notice. Whether it did.
+  bool newSession(const QString& folder = {}, const QList<Entry>& extra = {});
+  // /again: a new session, in the folder of the one named (or this one), with its first message in the input box.
+  void again(const QString& which = {});
   // Continues the newest session in `folder`, or starts one there if it has none.
   void resumeIn(const QString& folder, const QList<Entry>& extra = {});
   // Switches to a saved session, moving to its folder when that's another one.

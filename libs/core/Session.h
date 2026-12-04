@@ -101,6 +101,14 @@ QString defaultName(const QString& firstMessage);
 // Finds a session by id, or by name (ignoring case); throws with the candidates when ambiguous.
 QString findSession(const QString& idOrName);
 
+// Where a session was started, and the first message you sent in it, in full (empty if none).
+struct SessionStart {
+  QString cwd;
+  QString message;
+};
+// Empty when the session has no file yet (nothing was sent in it).
+std::optional<SessionStart> sessionStart(const QString& id);
+
 // Deletes a session's log and its tool log; returns the files removed.
 QStringList deleteSession(const QString& id);
 

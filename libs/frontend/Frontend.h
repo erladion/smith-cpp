@@ -80,6 +80,9 @@ struct SessionControl {
   std::function<void(const QString& id)> remove;
   // Starts recording to a new session (its file appears with the first message).
   std::function<void(const QString& model, const QString& endpoint)> startNew;
+  // Where a session was started and its first message, found by id or name (this one's when empty).
+  // Empty if nothing was sent in it; throws when no session matches.
+  std::function<std::optional<SessionStart>(const QString& idOrName)> start;
   // Folders with saved sessions, most recently used first.
   std::function<QList<RecentProject>()> recentProjects;
 };

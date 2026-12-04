@@ -28,6 +28,7 @@ private Q_SLOTS:
   void commandsReplyOrAskForPickers();
   void appCommandsComeFirst();
   void newSessionStartsOver();
+  void againStartsOverWithTheFirstMessage();
 
 private:
   // What the controller reported, in order.
@@ -96,6 +97,15 @@ void TestController::make() {
   options.sessions.list = [](bool) { return QList<SessionInfo>(); };
   options.sessions.startNew = [this](const QString& model, const QString&) { m_started << model; };
   options.sessions.rename = [this](const QString& name) { m_renamed << name; };
+  options.sessions.start = [cwd](const QString& which) -> std::optional<SessionStart> {
+    if (which.isEmpty() || which == "login") {
+      return SessionStart{cwd, "Fix the login, with a test.\n@src/Login.cpp"};
+    }
+    if (which == "empty") {
+      return std::nullopt;
+    }
+    throw SmithError(QString("No session with the id or name \"%1\".").arg(which));
+  };
   options.theme.name = "plain";
   options.theme.base = Theme::Plain;
 
@@ -246,6 +256,25 @@ void TestController::newSessionStartsOver() {
   QCOMPARE(m_seen.startedOver.size(), 1);
   QCOMPARE(m_seen.startedOver[0].first().kind, Entry::Kind::Banner);
   QVERIFY_MATCH(m_seen.startedOver[0][1].text, "^Started a new session\\. The previous one is s1");
+}
+
+void TestController::againStartsOverWithTheFirstMessage() {
+  m_pController->submit("/again");
+  QCOMPARE(m_started, QStringList({"fake"}));
+  QCOMPARE(m_seen.restored, QStringList({"Fix the login, with a test.\n@src/Login.cpp"}));
+  QVERIFY_MATCH(m_seen.startedOver[0][1].text, "^Started a new session");
+  QVERIFY_MATCH(m_seen.startedOver[0][2].text, "^Its first message is in the input box");
+
+  m_pController->submit("/again login");
+  QCOMPARE(m_started.size(), 2);
+  QCOMPARE(m_seen.restored.size(), 2);
+
+  // Nothing to start from, or no such session: no new session.
+  m_pController->submit("/again empty");
+  QVERIFY_MATCH(texts().last(), "^\"empty\" has no message to start again from");
+  m_pController->submit("/again nope");
+  QVERIFY_MATCH(texts().last(), "No session with the id or name \"nope\"");
+  QCOMPARE(m_started.size(), 2);
 }
 
 #endif
