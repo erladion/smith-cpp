@@ -687,6 +687,9 @@ void TestTools::configMaxSteps() {
   QVERIFY_THROWS_MATCH(loadConfig(writeConfig(m_pDir->path(), "badsteps.json", {{"maxSteps", 0}})), "Invalid[\\s\\S]*maxSteps");
   QVERIFY_THROWS_MATCH(loadConfig(writeConfig(m_pDir->path(), "strsteps.json", {{"maxSteps", "50"}})), "Invalid[\\s\\S]*maxSteps");
   QCOMPARE(loadConfig(writeConfig(m_pDir->path(), "light.json", {{"theme", "light"}})).theme, QString("light"));
+  QVERIFY(loadConfig(writeConfig(m_pDir->path(), "shown.json", {})).showReasoning);
+  QVERIFY(!loadConfig(writeConfig(m_pDir->path(), "hidden.json", {{"showReasoning", false}})).showReasoning);
+  QVERIFY_THROWS_MATCH(loadConfig(writeConfig(m_pDir->path(), "badshown.json", {{"showReasoning", "no"}})), "Invalid[\\s\\S]*showReasoning");
   QVERIFY_THROWS_MATCH(loadConfig(writeConfig(m_pDir->path(), "badtheme.json", {{"theme", "neon"}})),
                        "expected one of \"matrix\"\\|\"plain\"\\|\"light\", or a file's name in");
   // A theme file of yours.

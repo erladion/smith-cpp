@@ -326,6 +326,7 @@ int run(QCoreApplication& app) {
   options.controller = controllerOptions(runtime);
   options.controller.theme = startingTheme(config.theme, &options.controller.warnings);
   options.codeStream = config.codeStream;
+  options.showReasoning = config.showReasoning;
 
   QElapsedTimer started;
   started.start();

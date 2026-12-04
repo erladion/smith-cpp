@@ -109,6 +109,8 @@ private:
   void onAgentEvent(const AgentEvent& event, const std::optional<Entry>& entry);
   void appendDelta(BlockKind kind, const QString& text);
   void flushLive();
+  // Prints how long the hidden reasoning took, if the model was thinking.
+  void endThinking();
 
   // Answers the question on screen and puts back what was in the input box.
   void answer(const Answer& answer);
@@ -148,6 +150,8 @@ private:
   int m_questionSelected = 0;
 
   std::optional<Live> m_live;
+  // With showReasoning off: running while the model thinks, so its time can be shown after.
+  QElapsedTimer m_thinking;
   std::optional<OpenPicker> m_picker;
   std::optional<TextPrompt> m_textPrompt;
   std::unique_ptr<Tui::Rain> m_pStrip;

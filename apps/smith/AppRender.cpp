@@ -46,7 +46,7 @@ void App::render() {
   if (!m_controller.turns().compacting()) {
     m_pStrip.reset();
   }
-  const bool animating = (!m_controller.turns().activity().isEmpty() && !prompting()) || streaming();
+  const bool animating = ((!m_controller.turns().activity().isEmpty() || m_thinking.isValid()) && !prompting()) || streaming();
   if (animating && !m_ticker.isActive()) {
     m_ticker.start();
   } else if (!animating && m_ticker.isActive()) {
@@ -66,7 +66,11 @@ QList<Line> App::liveLines() {
       lines.append(wrap(Line{Span{m_live->text, REASONING}}, w));
     }
   }
-  const QString activity = m_controller.turns().activity();
+  QString activity = m_controller.turns().activity();
+  // Streamed text clears the activity; hidden reasoning isn't on screen, so the spinner stays.
+  if (activity.isEmpty() && m_thinking.isValid()) {
+    activity = "Thinking…";
+  }
   if (!activity.isEmpty() && !prompting()) {
     const QString elapsed = m_controller.turns().elapsed() ? " · " + formatDuration(*m_controller.turns().elapsed()) : QString();
     if (m_controller.turns().compacting() && matrix() && Tui::colorsEnabled()) {
@@ -187,6 +191,13 @@ void App::onAgentEvent(const AgentEvent& event, const std::optional<Entry>& entr
 }
 
 void App::appendDelta(BlockKind kind, const QString& text) {
+  if (kind == BlockKind::Reasoning && !m_options.showReasoning) {
+    if (!m_thinking.isValid()) {
+      m_thinking.start();
+    }
+    return;
+  }
+  endThinking();
   // Streamed text stays in the live region until a paragraph is complete;
   // then it is printed for good, so the part being redrawn stays small.
   if (m_live && m_live->kind != kind) {
@@ -214,7 +225,16 @@ void App::appendDelta(BlockKind kind, const QString& text) {
   m_live = Live{kind, next};
 }
 
+void App::endThinking() {
+  if (!m_thinking.isValid()) {
+    return;
+  }
+  print(Entry::simple(Entry::Kind::Meta, "thought for " + formatDuration(m_thinking.elapsed())));
+  m_thinking.invalidate();
+}
+
 void App::flushLive() {
+  endThinking();
   if (m_live && !m_live->text.trimmed().isEmpty()) {
     QString text = m_live->text;
     while (!text.isEmpty() && text.back().isSpace()) {

@@ -153,6 +153,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `toolLog` | `true` | Whether tool calls are logged to `~/.local/share/smith/logs/<session>.jsonl`. |
 | `theme` | `"matrix"` | The [theme](#themes): `"matrix"`, `"plain"`, `"light"` or one of yours. A theme picked with `/theme` takes precedence. |
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
+| `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. |
 | `protectRunLater` | `true` | Changes to files that run outside the sandbox later always ask, and are reported (see [Files that run later](#files-that-run-later)). |
 | `permissions.allow` | `[]` | What runs without asking: a tool's name, or `"bash:<start of a command>"`. |
 | `permissions.deny` | `[]` | What is always refused, in the same form. |

@@ -18,6 +18,8 @@ struct TuiOptions {
   ControllerOptions controller;
   // With the matrix theme: the idle stream of glyphs in the status line.
   bool codeStream = true;
+  // The model's reasoning as it streams; off, only "thought for 12s" once it's done.
+  bool showReasoning = true;
 };
 
 } // namespace Smith::Ui

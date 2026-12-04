@@ -78,6 +78,8 @@ struct Config {
   QString theme = "matrix";
   // Whether the matrix theme shows the idle stream of glyphs in the status line.
   bool codeStream = true;
+  // Whether the terminal prints the model's reasoning as it streams, or only how long it thought.
+  bool showReasoning = true;
   SandboxConfig sandbox;
   // Whether changes to files that run outside the sandbox later always ask, and are reported.
   bool protectRunLater = true;
