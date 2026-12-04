@@ -4,8 +4,8 @@ import QtQuick.Layouts 1.15
 import Smith.Desktop 1.0
 
 // The project, its task worktrees and its sessions: start a new session,
-// switch, rename the current one (double-click), delete others; "all folders"
-// lists every project's.
+// switch, rename (✎, or double-click the current one), delete others; "all
+// folders" lists every project's.
 Rectangle {
     id: sidebar
 
@@ -161,25 +161,26 @@ Rectangle {
                 required property var modelData
                 objectName: "session:" + modelData.id
                 property bool renaming: false
+                function startRenaming() {
+                    entry.renaming = true
+                    rename.text = entry.modelData.name
+                    rename.forceActiveFocus()
+                    rename.selectAll()
+                }
                 width: sessions.width
                 implicitHeight: info.implicitHeight + 14
                 radius: Theme.radius
                 color: modelData.current ? Theme.accentWash : hover.hovered ? Theme.surfaceRaised : "transparent"
 
                 HoverHandler { id: hover }
-                // Not while on the ✕: a tap there reaches this handler too, and would open the session it deletes.
+                // Not while on ✎ or ✕: a tap there reaches this handler too, and would open the session.
                 TapHandler {
-                    enabled: !entry.modelData.current && !Backend.busy && !removeHover.hovered
+                    enabled: !entry.modelData.current && !Backend.busy && !entry.renaming && !removeHover.hovered && !editHover.hovered
                     onTapped: Backend.openSession(entry.modelData.id)
                 }
                 TapHandler {
                     enabled: entry.modelData.current
-                    onDoubleTapped: {
-                        entry.renaming = true
-                        rename.text = entry.modelData.name
-                        rename.forceActiveFocus()
-                        rename.selectAll()
-                    }
+                    onDoubleTapped: entry.startRenaming()
                 }
 
                 Rectangle {
@@ -194,7 +195,7 @@ Rectangle {
                     id: info
                     x: 10
                     y: 7
-                    width: parent.width - 20 - (remove.visible ? remove.width + 4 : 0)
+                    width: parent.width - 20 - (actions.visible ? actions.width + 4 : 0)
                     spacing: 1
                     Text {
                         textFormat: Text.PlainText
@@ -209,6 +210,7 @@ Rectangle {
                     }
                     TextField {
                         id: rename
+                        objectName: "renameField"
                         visible: entry.renaming
                         Layout.fillWidth: true
                         color: Theme.text
@@ -217,7 +219,7 @@ Rectangle {
                         padding: 2
                         background: Rectangle { color: Theme.window; border.color: Theme.accentSoft; radius: Theme.radius }
                         onAccepted: {
-                            Backend.renameSession(text)
+                            Backend.renameSession(entry.modelData.id, text)
                             entry.renaming = false
                         }
                         onActiveFocusChanged: if (!activeFocus) entry.renaming = false
@@ -234,22 +236,36 @@ Rectangle {
                     }
                 }
 
-                Text {
-                    textFormat: Text.PlainText
-                    id: remove
-                    objectName: "removeSession"
-                    visible: hover.hovered && !entry.modelData.current
+                Row {
+                    id: actions
+                    visible: hover.hovered && !entry.renaming
                     anchors.right: parent.right
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: "✕"
-                    color: removeHover.hovered ? Theme.error : Theme.textFaint
-                    font.pixelSize: Theme.smallSize
-                    HoverHandler { id: removeHover; cursorShape: Qt.PointingHandCursor }
-                    TapHandler {
-                        onTapped: {
-                            confirm.target = entry.modelData
-                            confirm.open()
+                    spacing: 8
+                    Text {
+                        textFormat: Text.PlainText
+                        objectName: "renameSession"
+                        text: "✎"
+                        color: editHover.hovered ? Theme.accent : Theme.textFaint
+                        font.pixelSize: Theme.smallSize
+                        HoverHandler { id: editHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler { onTapped: entry.startRenaming() }
+                    }
+                    Text {
+                        textFormat: Text.PlainText
+                        id: remove
+                        objectName: "removeSession"
+                        visible: !entry.modelData.current
+                        text: "✕"
+                        color: removeHover.hovered ? Theme.error : Theme.textFaint
+                        font.pixelSize: Theme.smallSize
+                        HoverHandler { id: removeHover; cursorShape: Qt.PointingHandCursor }
+                        TapHandler {
+                            onTapped: {
+                                confirm.target = entry.modelData
+                                confirm.open()
+                            }
                         }
                     }
                 }

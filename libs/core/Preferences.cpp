@@ -35,6 +35,9 @@ Preferences loadPreferences() {
     prefs.reasoning = reasoning;
   }
   prefs.theme = raw.value("theme").toString();
+  if (raw.value("showReasoning").isBool()) {
+    prefs.showReasoning = raw.value("showReasoning").toBool();
+  }
   prefs.endpoint = raw.value("endpoint").toString();
   const QJsonObject models = raw.value("models").toObject();
   for (auto it = models.begin(); it != models.end(); ++it) {
@@ -65,6 +68,9 @@ void savePreferences(const PreferenceChange& change) {
   if (!change.theme.isEmpty()) {
     prefs.theme = change.theme;
   }
+  if (change.showReasoning) {
+    prefs.showReasoning = change.showReasoning;
+  }
   if (!change.endpoint.isEmpty()) {
     prefs.endpoint = change.endpoint;
   }
@@ -84,6 +90,9 @@ void savePreferences(const PreferenceChange& change) {
   }
   if (!prefs.theme.isEmpty()) {
     out["theme"] = prefs.theme;
+  }
+  if (prefs.showReasoning) {
+    out["showReasoning"] = *prefs.showReasoning;
   }
   if (!prefs.endpoint.isEmpty()) {
     out["endpoint"] = prefs.endpoint;

@@ -1,9 +1,10 @@
 # What both apps share: starting up from the flags and config (Runtime), the
 # hooks a frontend gives an agent, transcript entries and replaying them,
 # running turns and asking the user (Turns, Prompts), slash commands,
-# greetings, durations, folder and file listings and task worktrees.
+# greetings, durations, folder and file listings, task worktrees and batches.
 add_library(smith_frontend STATIC
   Activity.cpp
+  Batch.cpp
   Commands.cpp
   Controller.cpp
   Duration.cpp

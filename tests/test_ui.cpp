@@ -371,7 +371,7 @@ void TestUi::pickerFiltersAndSelects() {
   }
   QCOMPARE(picker.handle(named(KeyName::Return)), Picker::Outcome::Chose);
   QCOMPARE(picker.chosen().value, QString("c"));
-  QVERIFY(!picker.chosen().action);
+  QVERIFY(picker.chosen().action.isNull());
   QCOMPARE(picker.handle(named(KeyName::Escape)), Picker::Outcome::Cancel);
 }
 
@@ -390,13 +390,18 @@ void TestUi::pickerBackspaceGoesBack() {
 
 void TestUi::pickerActionAsksFirst() {
   PickerOptions options;
-  options.action = PickerAction{'d', "delete", [](const PickerItem& item) {
-                                  return item.value == "cur" ? PickerAction::Check{{}, "Not this one."}
-                                                             : PickerAction::Check{QString("Delete %1?").arg(item.label), {}};
-                                }};
+  options.actions.append(PickerAction{'r', "rename", {}});
+  options.actions.append(PickerAction{'d', "delete", [](const PickerItem& item) {
+                                        return item.value == "cur" ? PickerAction::Check{{}, "Not this one."}
+                                                                   : PickerAction::Check{QString("Delete %1?").arg(item.label), {}};
+                                      }});
   Picker picker("Sessions", {{"cur", "current one", {}}, {"old", "old one", {}}}, "cur", options);
   auto second = [&]() { return plain(picker.lines())[1]; };
-  QVERIFY_MATCH(second(), "ctrl\\+d delete");
+  QVERIFY_MATCH(second(), "ctrl\\+r rename · ctrl\\+d delete");
+  // Without a check, an action is chosen at once.
+  QCOMPARE(picker.handle(ctrl('r')), Picker::Outcome::Chose);
+  QCOMPARE(picker.chosen().value, QString("cur"));
+  QCOMPARE(picker.chosen().action, QChar('r'));
 
   QCOMPARE(picker.handle(ctrl('d')), Picker::Outcome::Continue);
   QVERIFY2(second() == "Not this one.", "refused for the current item");
@@ -408,7 +413,7 @@ void TestUi::pickerActionAsksFirst() {
   picker.handle(ctrl('d'));
   QCOMPARE(picker.handle(typed("y")), Picker::Outcome::Chose);
   QCOMPARE(picker.chosen().value, QString("old"));
-  QVERIFY(picker.chosen().action);
+  QCOMPARE(picker.chosen().action, QChar('d'));
 }
 
 void TestUi::folderListing() {

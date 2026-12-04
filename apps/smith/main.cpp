@@ -21,13 +21,16 @@
 #include "core/tools/Tools.h"
 #include "tui/Terminal.h"
 #include "App.h"
+#include "frontend/Batch.h"
 #include "frontend/Duration.h"
 #include "frontend/Folders.h"
 #include "frontend/Greetings.h"
 
 #include <QCommandLineParser>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QElapsedTimer>
 #include <QFileInfo>
 #include <QLocale>
@@ -77,6 +80,9 @@ Sessions:
 One-shot:
   -p, --print <prompt>   Run one prompt without the TUI and print the answer
   -y, --yes              With --print, allow every tool call without asking; with --delete, don't ask
+  --batch <file>         Run the tasks in a Markdown file one after another, each in a task
+                         worktree of its own, then print a report. Every tool call is allowed,
+                         so it needs the sandbox. Nothing is landed.
 
   -v, --version          Show the version
   -h, --help             Show this help
@@ -258,6 +264,57 @@ int runHeadless(const std::function<std::shared_ptr<Agent>(const AgentHooks&)>& 
   return code;
 }
 
+// --batch: every task in the file, unattended; the report goes to stdout and a file.
+int runBatchFile(const LaunchOptions& launch, const QString& file) {
+  QFile handle(QDir::current().absoluteFilePath(file));
+  if (!handle.open(QIODevice::ReadOnly)) {
+    throw SmithError(QString("Could not read %1: %2").arg(file, handle.errorString()));
+  }
+  const Batch batch = parseBatch(QString::fromUtf8(handle.readAll()));
+  const std::shared_ptr<Runtime> runtime = Runtime::start(launch);
+  for (const QString& warning : runtime->warnings()) {
+    err("[warn] " + warning + "\n");
+  }
+  if (!runtime->sandbox()->active()) {
+    throw SmithError("A batch runs unattended and allows every tool call, so it needs the sandbox, which isn't running here.");
+  }
+  checkBatch(runtime->projectCwd(), batch);
+  const QString setup = QString("%1 · %2").arg(runtime->model(), runtime->server()->label());
+  err(QString("[batch: %1 · %2 · %3]\n").arg(plural(batch.tasks.size(), "task"), setup, runtime->sandbox()->describe(runtime->projectCwd())));
+
+  g_headlessCancel = makeCancel();
+  std::signal(SIGINT, onHeadlessInterrupt);
+  BatchOptions options;
+  options.cancel = g_headlessCancel;
+  options.progress = [](const QString& task, const QString& line) { err(QString("[%1] %2\n").arg(task, line)); };
+  QElapsedTimer clock;
+  clock.start();
+  const QDateTime started = QDateTime::currentDateTime();
+  const QList<BatchResult> results = runBatch(runtime, batch, options);
+  runtime->shutdown();
+
+  const QString title = QString("Batch %1, %2").arg(QFileInfo(file).fileName(), started.toString("yyyy-MM-dd HH:mm"));
+  const QString report = batchReport(title, setup, clock.elapsed(), results);
+  out(report);
+  const QString dir = dataDir() + "/batches";
+  privateDir(dataDir());
+  privateDir(dir);
+  const QString saved = dir + "/" + started.toString("yyyyMMdd-HHmmss") + ".md";
+  QFile output(saved);
+  if (output.open(QIODevice::WriteOnly)) {
+    output.write(report.toUtf8());
+    output.close();
+    privateFile(saved);
+    err(QString("[report saved to %1]\n").arg(tildify(saved)));
+  }
+  for (const BatchResult& result : results) {
+    if (result.outcome != "stop") {
+      return 1;
+    }
+  }
+  return 0;
+}
+
 int run(QCoreApplication& app) {
   Http::useSystemNetworkSettings();
   for (const QString& note : moveOldFolders()) {
@@ -273,6 +330,7 @@ int run(QCoreApplication& app) {
       QCommandLineOption("delete", "", "id"),
       QCommandLineOption(QStringList{"p", "print"}, "", "prompt"),
       QCommandLineOption(QStringList{"y", "yes"}),
+      QCommandLineOption("batch", "", "file"),
       QCommandLineOption(QStringList{"h", "help"}),
       QCommandLineOption(QStringList{"v", "version"}),
   });
@@ -300,6 +358,12 @@ int run(QCoreApplication& app) {
     printEndpoints(loadConfig());
     return 0;
   }
+  if (parser.isSet("batch")) {
+    if (parser.isSet("print")) {
+      throw SmithError("Use either --batch or --print, not both.");
+    }
+    return runBatchFile(launch, parser.value("batch"));
+  }
   const bool headless = parser.isSet("print");
   if (!headless && !Tui::Terminal::isInteractive()) {
     throw SmithError("The interactive UI needs a terminal. Use -p <prompt> for non-interactive runs.");
@@ -326,7 +390,8 @@ int run(QCoreApplication& app) {
   options.controller = controllerOptions(runtime);
   options.controller.theme = startingTheme(config.theme, &options.controller.warnings);
   options.codeStream = config.codeStream;
-  options.showReasoning = config.showReasoning;
+  // As last set with /thinking, else as the config says.
+  options.showReasoning = loadPreferences().showReasoning.value_or(config.showReasoning);
 
   QElapsedTimer started;
   started.start();

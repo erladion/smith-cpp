@@ -1,6 +1,7 @@
 #include "App.h"
 
 #include "core/Jobs.h"
+#include "core/Preferences.h"
 #include "core/Tool.h"
 #include "frontend/Commands.h"
 #include "Connection.h"
@@ -26,10 +27,39 @@ bool App::runAppCommand(const QString& command, const QString& arg) {
     m_pWorktrees->land(arg);
   } else if (command == "/drop") {
     m_pWorktrees->drop(arg);
+  } else if (command == "/thinking") {
+    if (arg == "show" || arg == "on") {
+      setShowReasoning(true);
+    } else if (arg == "hide" || arg == "off") {
+      setShowReasoning(false);
+    } else if (arg.isEmpty()) {
+      const QList<Tui::PickerItem> items{
+          {"show", "show", "print the reasoning as it streams"},
+          {"hide", "hide", "a spinner while the model thinks, then how long it took"},
+      };
+      openPicker(std::make_unique<Tui::Picker>("Show the model's reasoning?", items, m_options.showReasoning ? "show" : "hide"),
+                 [this](const QString& value) { setShowReasoning(value == "show"); });
+    } else {
+      print(Entry::notice(NoticeLevel::Error, "Use /thinking show or /thinking hide."));
+    }
   } else {
     return false;
   }
   return true;
+}
+
+void App::setShowReasoning(bool show) {
+  // Reasoning half-printed stays as far as it got.
+  if (!show && m_live && m_live->kind == BlockKind::Reasoning) {
+    flushLive();
+  }
+  m_options.showReasoning = show;
+  PreferenceChange change;
+  change.showReasoning = show;
+  savePreferences(change);
+  print(Entry::notice(NoticeLevel::Info, show ? QString("The model's reasoning is printed as it streams.")
+                                              : QString("The model's reasoning is hidden: a spinner shows while it thinks, then how long it took.")));
+  requestRender();
 }
 
 void App::openPickerFor(const QString& kind, const QString& arg) {

@@ -5,6 +5,7 @@
 #include "TestUtil.h"
 #include "core/Agent.h"
 #include "core/Dirs.h"
+#include "frontend/Batch.h"
 #include "frontend/Runtime.h"
 #include "frontend/Worktrees.h"
 
@@ -34,6 +35,9 @@ private Q_SLOTS:
   void openWorktreesAreMarked();
   void runtimeInWorktree();
   void suggestsCommitMessage();
+  void changesSinceAForkAndCommits();
+  void readsBatchFiles();
+  void runsABatch();
 };
 
 #ifndef Q_MOC_RUN
@@ -398,6 +402,7 @@ void TestWorktrees::suggestsCommitMessage() {
   QVERIFY(request.value("tools").isUndefined());
   const QString input = request.value("messages").toArray().at(1).toObject().value("content").toString();
   QVERIFY_MATCH(input, "the login accepts empty passwords");
+  QVERIFY2(input.contains("Recent commit subjects in this repository:\nStart"), qPrintable(input));
   QVERIFY_MATCH(input, "A login.test.ts\nM login.ts");
   QVERIFY_MATCH(input, "\\+test\\(\\)");
 
@@ -405,6 +410,125 @@ void TestWorktrees::suggestsCommitMessage() {
   fake.setScript({FakeServer::failure(500, QJsonObject{{"message", "down"}})});
   QCOMPARE(suggestCommitMessage(agent, shop.task, changes, {}, makeCancel()), QString("Changes from smith/fix-login"));
   QCOMPARE(suggestCommitMessage(nullptr, shop.task, changes, {}, makeCancel()), QString("Changes from smith/fix-login"));
+}
+
+void TestWorktrees::changesSinceAForkAndCommits() {
+  Shop shop(false);
+  // Uncommitted, new files included.
+  write(shop.main + "/login.ts", "check(password) && password\n");
+  write(shop.main + "/notes.md", "todo\n");
+  QCOMPARE(paths(changesSince(shop.main, "HEAD").files), QStringList({"M login.ts", "A notes.md"}));
+
+  // Since a branch left main: what's committed on it and what isn't.
+  git(shop.main, {"checkout", "-q", "-b", "feature"});
+  git(shop.main, {"add", "login.ts"});
+  git(shop.main, {"commit", "-q", "-m", "Check the password"});
+  const QString fork = forkPoint(shop.main, "main");
+  QCOMPARE(fork, git(shop.main, {"rev-parse", "main"}).trimmed());
+  const WorktreeChanges since = changesSince(shop.main, fork);
+  QCOMPARE(paths(since.files), QStringList({"M login.ts", "A notes.md"}));
+  QVERIFY(since.diff.contains("+check(password) && password"));
+  QVERIFY_THROWS_MATCH(forkPoint(shop.main, "nope"), "No branch or commit named \"nope\"");
+
+  QCOMPARE(recentSubjects(shop.main, 5), QStringList({"Check the password", "Start"}));
+  const QString commit = commitAll(shop.main, "  Add notes ");
+  QCOMPARE(commit, shop.head(shop.main));
+  QCOMPARE(recentSubjects(shop.main, 1), QStringList({"Add notes"}));
+  QVERIFY(git(shop.main, {"status", "--porcelain"}).isEmpty());
+  QVERIFY_THROWS_MATCH(commitAll(shop.main, "Again"), "Nothing to commit");
+  write(shop.main + "/cart.ts", "total() + 1\n");
+  QVERIFY_THROWS_MATCH(commitAll(shop.main, " "), "needs a message");
+
+  // A repository without commits: everything is new.
+  const QString fresh = shop.root.file("fresh");
+  QDir().mkpath(fresh);
+  git(fresh, {"init", "-q", "-b", "main"});
+  write(fresh + "/a.txt", "a\n");
+  QCOMPARE(paths(changesSince(fresh, "HEAD").files), QStringList({"A a.txt"}));
+  QVERIFY(recentSubjects(fresh, 3).isEmpty());
+}
+
+void TestWorktrees::readsBatchFiles() {
+  const Batch batch = parseBatch("Run make check before you finish.\n\n## fix-login\nThe login accepts empty passwords.\n\n"
+                                 "```\n## not-a-task\n```\n## add-version\nAdd --version.\n");
+  QCOMPARE(batch.preamble, QString("Run make check before you finish."));
+  QCOMPARE(batch.tasks.size(), 2);
+  QCOMPARE(batch.tasks[0].name, QString("fix-login"));
+  QVERIFY2(batch.tasks[0].prompt.contains("## not-a-task"), "a heading in a code block is part of the prompt");
+  QCOMPARE(batch.tasks[1].prompt, QString("Add --version."));
+  QCOMPARE(batch.tasks[1].line, 9);
+
+  QVERIFY_THROWS_MATCH(parseBatch("Just text."), "There are no tasks");
+  const std::optional<QString> problems = thrown([]() { parseBatch("## a b\nx\n## ok\n\n## ok\ny\n"); });
+  QVERIFY(problems);
+  QVERIFY_MATCH(*problems, "line 1: ");
+  QVERIFY_MATCH(*problems, "line 3: \"ok\" says nothing to do");
+  QVERIFY_MATCH(*problems, "line 5: there's already a task named \"ok\"");
+}
+
+void TestWorktrees::runsABatch() {
+  Shop shop(false);
+  TempDir data;
+  EnvGuard config("XDG_CONFIG_HOME", data.file("config"));
+  EnvGuard share("XDG_DATA_HOME", data.file("data"));
+  FakeServer fake;
+  LaunchOptions launch;
+  launch.folder = shop.main;
+  launch.baseUrl = fake.baseUrl();
+  launch.sandbox = "off";
+  const std::shared_ptr<Runtime> runtime = Runtime::start(launch);
+
+  const Batch batch = parseBatch("Be brief.\n## build\nAdd a Makefile.\n## look\nLook around.\n## later\nNever runs.\n");
+  checkBatch(shop.main, batch);
+  fake.setScript({
+      FakeServer::stream(FakeServer::toolCallDeltas("write_file", {{"path", "Makefile"}, {"content", "all:\n\ttrue\n"}}), "tool_calls"),
+      FakeServer::text("Added a Makefile."),
+      FakeServer::text("Nothing to change."),
+  });
+  auto cancel = makeCancel();
+  QStringList lines;
+  BatchOptions options;
+  options.cancel = cancel;
+  options.progress = [&](const QString& task, const QString& line) {
+    lines << task + ": " + line;
+    // Stopped once the second is done: the third never starts.
+    if (task == "look" && line.startsWith("Done")) {
+      cancel->cancel();
+    }
+  };
+  const QList<BatchResult> results = runBatch(runtime, batch, options);
+
+  QCOMPARE(results.size(), 3);
+  QCOMPARE(results[0].outcome, QString("stop"));
+  QCOMPARE(results[0].branch, QString("smith/build"));
+  QCOMPARE(paths(results[0].changes.files), QStringList({"A Makefile"}));
+  QCOMPARE(results[0].toolCalls, 1);
+  QCOMPARE(results[0].runLater.size(), 1);
+  QCOMPARE(results[0].answer, QString("Added a Makefile."));
+  QVERIFY(QFileInfo::exists(results[0].path + "/Makefile"));
+  QVERIFY2(!QFileInfo::exists(shop.main + "/Makefile"), "the repository's checkout isn't touched");
+  QCOMPARE(results[1].outcome, QString("stop"));
+  QVERIFY(results[1].changes.files.isEmpty());
+  QCOMPARE(results[2].outcome, QString("skipped"));
+  QCOMPARE(runtime->projectCwd(), shop.main);
+
+  // Each task has a session of its own, named after it, with the preamble in its prompt.
+  QCOMPARE(findSession("build"), results[0].session);
+  QVERIFY(results[0].session != results[1].session);
+  const QJsonArray sent = fake.requests().first().value("messages").toArray();
+  QCOMPARE(messageText(sent.last().toObject()), QString("Be brief.\n\nAdd a Makefile."));
+  QVERIFY2(lines.first().startsWith("build: started (1 of 3), on smith/build"), qPrintable(lines.join('\n')));
+
+  const QString report = batchReport("Batch", "fake", 1000, results);
+  QVERIFY_MATCH(report, "\\| build \\| Done \\| .* \\| 1 file changed");
+  QVERIFY_MATCH(report, "\\| later \\| Not run \\|");
+  QVERIFY_MATCH(report, "run outside the sandbox later");
+  QVERIFY_MATCH(report, "> Added a Makefile\\.");
+  QVERIFY_MATCH(report, "2 of 3 done");
+
+  // The tasks have worktrees now, so the same batch can't run again.
+  QVERIFY_THROWS_MATCH(checkBatch(shop.main, batch), "\"build\" has a worktree already");
+  runtime->shutdown();
 }
 
 #endif

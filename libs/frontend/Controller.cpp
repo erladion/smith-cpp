@@ -11,6 +11,7 @@
 #include "frontend/Greetings.h"
 #include "frontend/Replay.h"
 #include "frontend/Runtime.h"
+#include "frontend/Worktrees.h"
 
 #include <QFileInfo>
 #include <QLocale>
@@ -22,6 +23,24 @@ namespace {
 
 QString windowText(std::optional<int> contextSize) {
   return contextSize ? QLocale(QLocale::English).toString(*contextSize) + "-token context" : QString("context size unknown");
+}
+
+// How much of the context a review's diff may take, in characters (about three a token).
+constexpr double REVIEW_SHARE = 0.4;
+constexpr int REVIEW_CHARS_UNKNOWN = 60000;
+
+const QString REVIEW_ASK =
+    "Look for bugs, edge cases the change misses, error handling, security problems, and code that doesn't fit the code around it. Read "
+    "the surrounding code where that helps; leave style alone unless it hurts clarity. For each problem give the file and line, what's "
+    "wrong and what to change, the most serious first. If nothing needs changing, say so. This turn is a review: don't change files or "
+    "run commands.";
+
+QStringList fileLines(const WorktreeChanges& changes) {
+  QStringList lines;
+  for (const FileChange& file : changes.files) {
+    lines << QString("  %1 %2  %3").arg(file.status).arg(file.path, file.binary ? QString("binary") : QString("+%1 −%2").arg(file.added).arg(file.removed));
+  }
+  return lines;
 }
 
 } // namespace
@@ -343,6 +362,9 @@ void Controller::runCommand(const QString& text) {
     } else {
       setReasoning(arg);
     }
+  } else if (command == "/thinking") {
+    // The terminal takes it first; anywhere else the reasoning is folded away already.
+    notice(NoticeLevel::Info, "Here the model's reasoning is always folded away. /thinking sets how the terminal shows it.");
   } else if (command == "/theme") {
     if (arg.isEmpty()) {
       pickTheme();
@@ -382,6 +404,10 @@ void Controller::runCommand(const QString& text) {
     }
   } else if (command == "/compact") {
     compact();
+  } else if (command == "/review") {
+    review(arg);
+  } else if (command == "/commit") {
+    commit(arg);
   } else if (command == "/redpill") {
     // Not listed in /help.
     Q_EMIT redPill();
@@ -481,6 +507,82 @@ void Controller::compact() {
   m_turns.setCompacting(true);
   const std::shared_ptr<Agent> agent = m_pAgent;
   runTurn("Compacting…", [agent](const CancelPtr& cancel) { agent->compactNow(cancel); });
+}
+
+void Controller::review(const QString& ref) {
+  if (busy()) {
+    return;
+  }
+  const QString cwd = m_project.cwd;
+  runTask("Reading the changes…", [this, cwd, ref]() -> std::function<void()> {
+    const QString base = ref.isEmpty() ? QString("HEAD") : forkPoint(cwd, ref);
+    const WorktreeChanges changes = changesSince(cwd, base);
+    return [this, ref, base, changes]() {
+      const QString what = ref.isEmpty() ? QString("the uncommitted changes")
+                                         : QString("everything since this branch left %1 (%2), committed or not").arg(ref, base.left(7));
+      if (changes.files.isEmpty()) {
+        notice(NoticeLevel::Info, ref.isEmpty() ? QString("Nothing to review: there are no uncommitted changes. /review <branch> reviews "
+                                                          "everything since this branch left another one.")
+                                                : QString("Nothing to review: nothing differs from where this branch left %1.").arg(ref));
+        return;
+      }
+      const std::optional<int> limit = m_pAgent->contextLimit();
+      const int budget = limit ? int(*limit * REVIEW_SHARE * 3) : REVIEW_CHARS_UNKNOWN;
+      const bool cut = changes.diff.size() > budget;
+      QString text = QString("Review %1. The diff is attached.\n\nFiles:\n%2\n\n").arg(what, fileLines(changes).join('\n'));
+      if (cut) {
+        text += "The diff is too long to attach whole, so it stops partway: read the files it doesn't reach.\n\n";
+      }
+      text += REVIEW_ASK;
+      const QList<AttachedFile> files{AttachedFile{"changes.diff", cut ? changes.diff.left(budget) : changes.diff, cut}};
+      print(Entry::simple(Entry::Kind::User, ref.isEmpty() ? QString("/review") : "/review " + ref));
+      notice(NoticeLevel::Info, QString("Reviewing %1: %2.").arg(what, changeSummary(changes)));
+      const std::shared_ptr<Agent> agent = m_pAgent;
+      runTurn(
+          "Reviewing…", [agent, text, files](const CancelPtr& cancel) { agent->review(text, cancel, files); },
+          [this]() { afterUserTurn(false); }, true);
+    };
+  });
+}
+
+void Controller::commit(const QString& message) {
+  if (busy()) {
+    return;
+  }
+  const QString cwd = m_project.cwd;
+  if (!message.trimmed().isEmpty()) {
+    runTask("Committing…", [this, cwd, message]() -> std::function<void()> {
+      const QString commit = commitAll(cwd, message);
+      const QString branch = currentBranch(cwd);
+      return [this, commit, branch, message]() {
+        const QString land = branch.startsWith(TASK_BRANCH_PREFIX) ? QString(" /land brings it to your branch.") : QString();
+        notice(NoticeLevel::Info, QString("Committed %1%2: %3.%4")
+                                      .arg(commit, branch.isEmpty() ? QString() : " on " + branch, message.trimmed(), land));
+        Q_EMIT sessionsChanged();
+      };
+    });
+    return;
+  }
+  // The model suggests a message, which goes in the input box to edit.
+  const std::shared_ptr<Agent> agent = m_pAgent;
+  const QString request = firstRequest(agent->messages());
+  const CancelPtr closing = m_turns.closing();
+  runTask("Reading the changes…", [this, cwd, agent, request, closing]() -> std::function<void()> {
+    const Worktree checkout{cwd, currentBranch(cwd), {}, false, {}, 0};
+    const WorktreeChanges changes = changesSince(cwd, "HEAD");
+    const QString suggested = changes.files.isEmpty() ? QString() : suggestCommitMessage(agent, checkout, changes, request, closing);
+    return [this, changes, suggested, checkout]() {
+      if (changes.files.isEmpty()) {
+        notice(NoticeLevel::Info, "Nothing to commit: there are no uncommitted changes.");
+        return;
+      }
+      const QString where = checkout.branch.isEmpty() ? QString() : " on " + checkout.branch;
+      notice(NoticeLevel::Info, QString("To commit%1: %2\n%3\nThe message is in the input box: edit it, then press enter to commit "
+                                        "everything above.")
+                                    .arg(where, changeSummary(changes), fileLines(changes).join('\n')));
+      Q_EMIT inputRestored("/commit " + suggested);
+    };
+  });
 }
 
 void Controller::stopJob(const QString& id) {
@@ -756,10 +858,34 @@ void Controller::nameSession(const QString& value) {
                                                 : QString("This session is named \"%1\". /name <new name> renames it.").arg(current));
     return;
   }
-  m_options.sessions.rename(name);
+  try {
+    m_options.sessions.rename(m_options.sessions.currentId(), name);
+  } catch (const std::exception& error) {
+    notice(NoticeLevel::Error, "Could not rename the session: " + errorMessage(error));
+    return;
+  }
   static const QRegularExpression whitespace(R"(\s)");
   const QString resume = whitespace.match(name).hasMatch() ? QString("smith --resume \"%1\"").arg(name) : "smith --resume " + name;
   notice(NoticeLevel::Info, QString("Named this session \"%1\". Resume it from anywhere with: %2").arg(name, resume));
+  Q_EMIT sessionsChanged();
+}
+
+void Controller::renameSession(const QString& id, const QString& oldName, const QString& value) {
+  const QString name = value.trimmed();
+  if (name.isEmpty() || name == oldName) {
+    return;
+  }
+  if (id == m_options.sessions.currentId()) {
+    nameSession(name);
+    return;
+  }
+  try {
+    m_options.sessions.rename(id, name);
+  } catch (const std::exception& error) {
+    notice(NoticeLevel::Error, "Could not rename the session: " + errorMessage(error));
+    return;
+  }
+  notice(NoticeLevel::Info, QString("Renamed \"%1\" to \"%2\".").arg(oldName, name));
   Q_EMIT sessionsChanged();
 }
 

@@ -240,6 +240,12 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
     return fail("The user's config file doesn't allow this (permissions.deny). Don't try it another way; ask them how they want to proceed.", summary,
                 "denied");
   }
+  if (reviewing() && changes(*tool, args)) {
+    approval = "refused in a review";
+    return fail("This is a review: nothing may be changed or run. Read what you need, then say what should change; the user decides what "
+                "to do about it.",
+                summary, "denied");
+  }
   if (planning() && changes(*tool, args)) {
     approval = "refused in plan mode";
     return fail("Plan mode is on, so nothing may be changed or run yet. Finish the plan with what you can read; the user switches plan mode "

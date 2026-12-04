@@ -29,6 +29,9 @@ private Q_SLOTS:
   void appCommandsComeFirst();
   void newSessionStartsOver();
   void againStartsOverWithTheFirstMessage();
+  void renamesOtherSessions();
+  void reviewsWithoutChangingAnything();
+  void commitsWithASuggestedMessage();
 
 private:
   // What the controller reported, in order.
@@ -40,7 +43,8 @@ private:
     QStringList appended;
   };
 
-  void make();
+  // A controller for `cwd`; the shared temporary folder without one.
+  void make(const QString& cwd = {});
   QStringList texts() const;
   bool idle() const { return !m_pController->turns().busy(); }
 
@@ -72,10 +76,11 @@ void TestController::cleanup() {
   m_pController.reset();
 }
 
-void TestController::make() {
+void TestController::make(const QString& folder) {
+  m_pController.reset();
   ControllerOptions options;
   const ServerPtr server = std::make_shared<Server>(m_pFake->baseUrl(), "x");
-  const QString cwd = m_pDir->path();
+  const QString cwd = folder.isEmpty() ? m_pDir->path() : folder;
   options.createAgent = [server, cwd](const AgentHooks& hooks, const std::optional<AgentSettings>&) {
     AgentOptions agent;
     agent.server = server;
@@ -96,7 +101,7 @@ void TestController::make() {
   options.sessions.currentName = []() { return QString(); };
   options.sessions.list = [](bool) { return QList<SessionInfo>(); };
   options.sessions.startNew = [this](const QString& model, const QString&) { m_started << model; };
-  options.sessions.rename = [this](const QString& name) { m_renamed << name; };
+  options.sessions.rename = [this](const QString& id, const QString& name) { m_renamed << id + ":" + name; };
   options.sessions.start = [cwd](const QString& which) -> std::optional<SessionStart> {
     if (which.isEmpty() || which == "login") {
       return SessionStart{cwd, "Fix the login, with a test.\n@src/Login.cpp"};
@@ -215,8 +220,10 @@ void TestController::commandsReplyOrAskForPickers() {
   QCOMPARE(m_pController->agent()->reasoning(), QString("high"));
   m_pController->submit("/bogus");
   QVERIFY_MATCH(texts().last(), "^Unknown command /bogus");
+  m_pController->submit("/thinking hide");
+  QVERIFY_MATCH(texts().last(), "/thinking sets how the terminal shows it");
   m_pController->submit("/name my task");
-  QCOMPARE(m_renamed, QStringList({"my task"}));
+  QCOMPARE(m_renamed, QStringList({"s1:my task"}));
   m_pController->submit("/undo");
   QCOMPARE(texts().last(), QString("Nothing to undo."));
   m_pController->submit("/plan maybe");
@@ -256,6 +263,77 @@ void TestController::newSessionStartsOver() {
   QCOMPARE(m_seen.startedOver.size(), 1);
   QCOMPARE(m_seen.startedOver[0].first().kind, Entry::Kind::Banner);
   QVERIFY_MATCH(m_seen.startedOver[0][1].text, "^Started a new session\\. The previous one is s1");
+}
+
+void TestController::reviewsWithoutChangingAnything() {
+  IsolatedGit isolated;
+  const QString repo = m_pDir->file("review-repo");
+  makeRepo(repo, {{"login.ts", "check(password)\n"}});
+  make(repo);
+  m_pController->submit("/review");
+  QTRY_VERIFY(idle());
+  QVERIFY_MATCH(texts().last(), "^Nothing to review: there are no uncommitted changes");
+  m_pController->submit("/review nope");
+  QTRY_VERIFY(idle());
+  QVERIFY_MATCH(texts().last(), "No branch or commit named \"nope\"");
+
+  write(repo + "/login.ts", "check(password) && password\n");
+  m_pFake->setScript({
+      FakeServer::stream(FakeServer::toolCallDeltas("write_file", {{"path", "login.ts"}, {"content", "fixed\n"}}), "tool_calls"),
+      FakeServer::text("login.ts:1: an empty password passes."),
+  });
+  m_pController->submit("/review");
+  QTRY_VERIFY(m_pFake->requests().size() == 2 && idle());
+  const QJsonObject asked = m_pFake->requests()[0].value("messages").toArray().last().toObject();
+  QVERIFY_MATCH(messageText(asked), "^Review the uncommitted changes\\. The diff is attached\\.\n\nFiles:\n  M login\\.ts  \\+1 −1");
+  QVERIFY(QJsonDocument(asked).toJson().contains("+check(password) && password"));
+  // The write is refused, and the file stays as it was.
+  const QJsonObject refused = m_pFake->requests()[1].value("messages").toArray().last().toObject();
+  QVERIFY_MATCH(messageText(refused), "This is a review: nothing may be changed or run");
+  QCOMPARE(read(repo + "/login.ts"), QString("check(password) && password\n"));
+  QVERIFY(!m_pController->agent()->reviewing());
+  QVERIFY(texts().contains("/review"));
+}
+
+void TestController::commitsWithASuggestedMessage() {
+  IsolatedGit isolated;
+  const QString repo = m_pDir->file("commit-repo");
+  makeRepo(repo, {{"login.ts", "check(password)\n"}});
+  make(repo);
+  m_pController->submit("/commit");
+  QTRY_VERIFY(idle());
+  QCOMPARE(texts().last(), QString("Nothing to commit: there are no uncommitted changes."));
+
+  write(repo + "/login.ts", "check(password) && password\n");
+  m_pFake->setScript({FakeServer::plain("Reject empty passwords")});
+  m_pController->submit("/commit");
+  QTRY_VERIFY(!m_seen.restored.isEmpty() && idle());
+  QCOMPARE(m_seen.restored.last(), QString("/commit Reject empty passwords"));
+  QVERIFY_MATCH(texts().last(), "^To commit on main: 1 file changed \\(\\+1 −1\\)\n  M login\\.ts");
+  // The style to match: the repository's recent subjects.
+  QVERIFY_MATCH(QJsonDocument(m_pFake->requests().last()).toJson(), "Recent commit subjects in this repository:\\\\nStart");
+
+  m_pController->submit("/commit Reject empty passwords");
+  QTRY_VERIFY(idle() && texts().last().startsWith("Committed"));
+  QVERIFY_MATCH(texts().last(), "^Committed [0-9a-f]+ on main: Reject empty passwords\\.$");
+  QCOMPARE(git(repo, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
+}
+
+void TestController::renamesOtherSessions() {
+  int changes = 0;
+  connect(m_pController.get(), &Controller::sessionsChanged, this, [&]() { changes++; });
+  m_pController->renameSession("s2", "old name", "  login fix ");
+  QCOMPARE(m_renamed, QStringList({"s2:login fix"}));
+  QCOMPARE(texts().last(), QString("Renamed \"old name\" to \"login fix\"."));
+  QCOMPARE(changes, 1);
+  // Unchanged or empty: nothing to do.
+  m_pController->renameSession("s2", "login fix", "login fix");
+  m_pController->renameSession("s2", "login fix", "  ");
+  QCOMPARE(m_renamed.size(), 1);
+  // This session goes the /name way.
+  m_pController->renameSession("s1", "", "here");
+  QCOMPARE(m_renamed.last(), QString("s1:here"));
+  QVERIFY_MATCH(texts().last(), "^Named this session \"here\"");
 }
 
 void TestController::againStartsOverWithTheFirstMessage() {

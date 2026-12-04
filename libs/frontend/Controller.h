@@ -133,6 +133,12 @@ public:
   void showChanges();
   void undo();
   void compact();
+  // /review: the model reviews the uncommitted changes, or everything since
+  // the branch left `ref`; it may read but not change anything meanwhile.
+  void review(const QString& ref = {});
+  // /commit: commits everything uncommitted with `message`; without one, the
+  // model suggests one and it goes in the input box to edit.
+  void commit(const QString& message = {});
   void stopJob(const QString& id);
 
   // ---- what the agent talks to ----
@@ -157,6 +163,8 @@ public:
   void deleteSession(const QString& id, const QString& name);
   // /name: says the current name without one.
   void nameSession(const QString& name);
+  // Renames a saved session, this one or another; `oldName` is for the notice.
+  void renameSession(const QString& id, const QString& oldName, const QString& name);
 
   // Stops what's running; nothing is reported afterwards.
   void close();

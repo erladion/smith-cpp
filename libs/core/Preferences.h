@@ -4,6 +4,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace Smith {
 
 // Choices remembered between runs. Models are per server, since each serves its own set.
@@ -11,6 +13,8 @@ struct Preferences {
   QString reasoning;
   // The theme picked with /theme; empty until one is.
   QString theme;
+  // Chosen with /thinking; until then, the config's showReasoning.
+  std::optional<bool> showReasoning;
   // Name of the endpoint used last.
   QString endpoint;
   // Base URL → model id.
@@ -30,6 +34,7 @@ struct PreferenceChange {
   QString allowedIn;
   QStringList allowed;
   QString theme;
+  std::optional<bool> showReasoning;
 };
 
 // Merges the non-empty fields into the saved preferences. Failing to save is ignored.

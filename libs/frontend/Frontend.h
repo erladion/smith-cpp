@@ -75,7 +75,8 @@ struct SessionControl {
   std::function<QList<SessionInfo>(bool everywhere)> list;
   // Makes `id` the session being recorded and returns its conversation. Throws on failure.
   std::function<OpenedSession(const QString& id)> open;
-  std::function<void(const QString& name)> rename;
+  // Names the session `id`, this one or another. Throws on failure.
+  std::function<void(const QString& id, const QString& name)> rename;
   // Deletes a session that isn't the current one, with its tool log. Throws on failure.
   std::function<void(const QString& id)> remove;
   // Starts recording to a new session (its file appears with the first message).

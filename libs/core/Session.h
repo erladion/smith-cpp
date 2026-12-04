@@ -109,6 +109,9 @@ struct SessionStart {
 // Empty when the session has no file yet (nothing was sent in it).
 std::optional<SessionStart> sessionStart(const QString& id);
 
+// Names a saved session that isn't open here (an open one is renamed with Session::rename).
+void renameSession(const QString& id, const QString& name);
+
 // Deletes a session's log and its tool log; returns the files removed.
 QStringList deleteSession(const QString& id);
 

@@ -131,6 +131,8 @@ const QList<CommandSpec>& commands() {
            return out;
          }},
         {"/reasoning", "[level]", "pick how much the model thinks: " + REASONING_LEVELS.join(", "), fixed(reasoning)},
+        {"/thinking", "[show|hide]", "in the terminal: print the model's reasoning as it streams, or show a spinner while it thinks",
+         fixed({Completion{"show", "print the reasoning as it streams"}, Completion{"hide", "a spinner, then how long it thought"}})},
         {"/theme", "[name]", "pick how Smith looks: " + THEME_NAMES.join(", ") + ", or a theme of yours",
          // Read each time, so a new theme file shows without a restart.
          [](const QString& typed, const CompletionContext&) {
@@ -157,6 +159,8 @@ const QList<CommandSpec>& commands() {
         {"/plan", "[on|off]", "plan mode: the agent reads and plans but changes nothing until you switch it off",
          fixed({Completion{"on", "read and plan only"}, Completion{"off", "let the agent change files and run commands"}})},
         {"/diff", {}, "show what the agent changed in files this session, file by file", {}},
+        {"/review", "[branch]", "the model reviews the uncommitted changes (or everything since this branch left another), changing nothing", {}},
+        {"/commit", "[message]", "commit everything uncommitted; without a message, the model suggests one for you to edit", {}},
         {"/undo", {}, "undo the last turn: restore files it changed and edit your message again", {}},
         {"/skills", {}, "list the available skills", {}},
         {"/network", "on|off", "allow or block network access for sandboxed commands",

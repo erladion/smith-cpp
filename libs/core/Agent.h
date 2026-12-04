@@ -173,6 +173,10 @@ public:
 
   // Runs one user turn, with pictures and files to show the model if any. Throws on API errors; interruption via `cancel` is not an error.
   void send(const QString& text, const CancelPtr& cancel, const QList<Image>& images = {}, const QList<AttachedFile>& files = {});
+  // A turn in which nothing may be changed or run, as in plan mode, for a
+  // review; the turns after it are as before.
+  void review(const QString& text, const CancelPtr& cancel, const QList<AttachedFile>& files = {});
+  bool reviewing() const;
   // Summarizes the conversation now, regardless of how full the context is.
   void compactNow(const CancelPtr& cancel);
   // One quick reply from the model, outside the conversation: no history, no
@@ -274,6 +278,7 @@ private:
   bool m_planning = false;
   // The last message went out in plan mode, so the next one says it's over.
   bool m_planned = false;
+  bool m_reviewing = false;
   // The server refused images read_file opened; tried again when the model changes.
   bool m_imagesRefused = false;
   // For sessionChanges: each file as it was before the agent first changed it, and the tools whose changes can't be seen.

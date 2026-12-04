@@ -43,24 +43,30 @@ Picker::Outcome Picker::handle(const Key& key) {
   const int at = selected();
   m_refusal.clear();
   if (m_confirming) {
-    const PickerItem item = m_confirming->first;
+    const Confirming confirming = *m_confirming;
     m_confirming.reset();
     if (key.name == KeyName::Text && key.text.toLower() == "y") {
-      m_chosen = Chosen{item.value, true};
+      m_chosen = Chosen{confirming.item.value, confirming.action};
       return Outcome::Chose;
     }
     return Outcome::Continue;
   }
-  if (m_options.action && key.name == KeyName::Char && key.ctrl && key.text == QString(m_options.action->key)) {
+  for (const PickerAction& action : m_options.actions) {
+    if (key.name != KeyName::Char || !key.ctrl || key.text != QString(action.key)) {
+      continue;
+    }
     if (at >= shown.size()) {
       return Outcome::Continue;
     }
     const PickerItem& item = shown[at];
-    const PickerAction::Check check = m_options.action->check(item);
-    if (!check.ask.isEmpty()) {
-      m_confirming = qMakePair(item, check.ask);
-    } else {
+    const PickerAction::Check check = action.check ? action.check(item) : PickerAction::Check{};
+    if (!check.refuse.isEmpty()) {
       m_refusal = check.refuse;
+    } else if (!check.ask.isEmpty()) {
+      m_confirming = Confirming{item, check.ask, action.key};
+    } else {
+      m_chosen = Chosen{item.value, action.key};
+      return Outcome::Chose;
     }
     return Outcome::Continue;
   }
@@ -69,7 +75,7 @@ Picker::Outcome Picker::handle(const Key& key) {
   }
   if (key.name == KeyName::Return) {
     if (at < shown.size()) {
-      m_chosen = Chosen{shown[at].value, false};
+      m_chosen = Chosen{shown[at].value, {}};
       return Outcome::Chose;
     }
     return Outcome::Continue;
@@ -80,7 +86,7 @@ Picker::Outcome Picker::handle(const Key& key) {
     m_index = at >= shown.size() - 1 ? 0 : at + 1;
   } else if (key.name == KeyName::Backspace) {
     if (m_filter.isEmpty() && !m_options.back.isEmpty()) {
-      m_chosen = Chosen{m_options.back, false};
+      m_chosen = Chosen{m_options.back, {}};
       return Outcome::Chose;
     }
     m_filter.chop(1);
@@ -101,14 +107,14 @@ QList<Line> Picker::lines() const {
   QString help = m_options.help;
   if (help.isEmpty()) {
     help = "type to filter · ↑↓ move · enter select";
-    if (m_options.action) {
-      help += QString(" · ctrl+%1 %2").arg(m_options.action->key).arg(m_options.action->hint);
+    for (const PickerAction& action : m_options.actions) {
+      help += QString(" · ctrl+%1 %2").arg(action.key).arg(action.hint);
     }
     help += " · esc cancel";
   }
   Line second;
   if (m_confirming) {
-    second = {Span{m_confirming->second + " ", Style{.color = Color::Yellow, .bold = true}}, Span{"y", fg(Color::Green)}, Span{"/n", DIM}};
+    second = {Span{m_confirming->ask + " ", Style{.color = Color::Yellow, .bold = true}}, Span{"y", fg(Color::Green)}, Span{"/n", DIM}};
   } else if (!m_refusal.isEmpty()) {
     second = {Span{m_refusal, fg(Color::Yellow)}};
   } else {

@@ -48,6 +48,7 @@ private Q_SLOTS:
   void preferencesArePrivate();
   void themePickedIsRemembered();
   void sessionsHaveNames();
+  void renamingASavedSession();
   void recordsReplacesAndReloads();
   void listingsShowFirstMessage();
   void listingsCountCompactedMessages();
@@ -262,6 +263,15 @@ void TestUnits::themePickedIsRemembered() {
   savePreferences(PreferenceChange{"high", {}, {}, {}});
   QCOMPARE(loadPreferences().theme, QString("light"));
 
+  // /thinking, the same way: unset until chosen, then kept.
+  QVERIFY(!loadPreferences().showReasoning);
+  change = PreferenceChange{};
+  change.showReasoning = false;
+  savePreferences(change);
+  QCOMPARE(loadPreferences().showReasoning, std::optional<bool>(false));
+  savePreferences(PreferenceChange{"low", {}, {}, {}});
+  QCOMPARE(loadPreferences().showReasoning, std::optional<bool>(false));
+
   // A theme file starts from a built-in one and sets some colors.
   write(config + "/smith/themes/night.json",
         R"({"description": "Easy at night", "base": "matrix", "colors": {"accent": "#89b4fa", "error": "#f38ba8"}, "terminal": {"magenta": "#cba"}})");
@@ -340,6 +350,23 @@ void TestUnits::sessionsHaveNames() {
   twin->record(HistoryChange{HistoryChange::Type::Append, userMessage("x"), {}});
   QVERIFY_THROWS_MATCH(findSession("auth-rework"), "Several sessions are named \"auth-rework\"");
   QVERIFY_THROWS_MATCH(findSession("nope"), "No session with the id or name \"nope\"");
+}
+
+void TestUnits::renamingASavedSession() {
+  auto session = Session::create("/names/r", "m", {});
+  session->record(HistoryChange{HistoryChange::Type::Append, userMessage("Tidy the build"), {}});
+  const QDateTime old = QDateTime::currentDateTime().addDays(-3);
+  QFile file(session->file());
+  QVERIFY(file.open(QIODevice::Append));
+  QVERIFY(file.setFileTime(old, QFileDevice::FileModificationTime));
+  file.close();
+
+  renameSession(session->id(), "build cleanup");
+  QCOMPARE(findSession("build cleanup"), session->id());
+  QCOMPARE(Session::open(session->id()).session->name(), QString("build cleanup"));
+  QVERIFY2(qAbs(QFileInfo(session->file()).lastModified().secsTo(old)) < 2, "it keeps its place in the listings");
+  QVERIFY_THROWS_MATCH(renameSession("missing", "x"), "No session missing");
+  QVERIFY_THROWS_MATCH(renameSession("../config", "x"), "Not a session id");
 }
 
 void TestUnits::recordsReplacesAndReloads() {

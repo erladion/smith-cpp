@@ -130,6 +130,27 @@ bool Agent::planning() const {
   return m_planning;
 }
 
+void Agent::review(const QString& text, const CancelPtr& cancel, const QList<AttachedFile>& files) {
+  {
+    QMutexLocker lock(&m_mutex);
+    m_reviewing = true;
+  }
+  // Over when the turn is, however it ends.
+  struct Reset {
+    Agent* agent;
+    ~Reset() {
+      QMutexLocker lock(&agent->m_mutex);
+      agent->m_reviewing = false;
+    }
+  } reset{this};
+  send(text, cancel, {}, files);
+}
+
+bool Agent::reviewing() const {
+  QMutexLocker lock(&m_mutex);
+  return m_reviewing;
+}
+
 TodoList Agent::todos() const {
   QMutexLocker lock(&m_mutex);
   return m_todos;

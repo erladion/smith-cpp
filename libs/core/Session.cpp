@@ -354,11 +354,36 @@ std::optional<SessionStart> sessionStart(const QString& id) {
   return SessionStart{log.meta.value("cwd").toString(), log.first};
 }
 
-QStringList deleteSession(const QString& id) {
+namespace {
+
+void checkId(const QString& id) {
   static const QRegularExpression valid(R"(^[\w.-]+$)");
   if (!valid.match(id).hasMatch()) {
     throw SmithError(QString("Not a session id: %1").arg(id));
   }
+}
+
+} // namespace
+
+void renameSession(const QString& id, const QString& name) {
+  checkId(id);
+  QFile file(sessionsDir() + "/" + id + ".jsonl");
+  if (!file.exists()) {
+    throw SmithError(QString("No session %1.").arg(id));
+  }
+  // Renaming isn't using it: the session keeps its place in the listings.
+  const QDateTime modified = QFileInfo(file).lastModified();
+  if (!file.open(QIODevice::WriteOnly | QIODevice::Append)) {
+    throw SmithError(QString("Could not write to %1: %2").arg(file.fileName(), file.errorString()));
+  }
+  file.write(QJsonDocument(QJsonObject{{"type", "name"}, {"name", name}}).toJson(QJsonDocument::Compact) + "\n");
+  file.flush();
+  file.setFileTime(modified, QFileDevice::FileModificationTime);
+  file.close();
+}
+
+QStringList deleteSession(const QString& id) {
+  checkId(id);
   const QStringList files = {sessionsDir() + "/" + id + ".jsonl", dataDir() + "/logs/" + id + ".jsonl"};
   if (!QFileInfo::exists(files.first())) {
     throw SmithError(QString("No session %1.").arg(id));

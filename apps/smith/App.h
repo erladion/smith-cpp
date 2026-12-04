@@ -53,9 +53,10 @@ public:
 
   // Adds an entry to the transcript.
   void print(const Entry& entry);
-  // Shows a picker; `onPick` gets the value of the item chosen (not called on esc).
+  // Shows a picker; `onPick` gets the value of the item chosen (not called on esc),
+  // `onAction` the key of the action chosen and the item's value.
   void openPicker(std::unique_ptr<Tui::Picker> picker, std::function<void(const QString&)> onPick,
-                  std::function<void(const QString&)> onAction = {});
+                  std::function<void(QChar, const QString&)> onAction = {});
   // Asks for a line of text in the input box, starting from `initial`; `onSubmit`
   // gets it on enter. esc cancels, and the input box gets back what was in it.
   void promptText(const QString& title, const QString& initial, std::function<void(const QString&)> onSubmit);
@@ -77,7 +78,7 @@ private:
   struct OpenPicker {
     std::unique_ptr<Tui::Picker> picker;
     std::function<void(const QString&)> onPick;
-    std::function<void(const QString&)> onAction;
+    std::function<void(QChar, const QString&)> onAction;
   };
 
   struct TextPrompt {
@@ -130,6 +131,8 @@ private:
   void listSkills();
   void listJobs();
   void pickTheme();
+  // /thinking: whether the model's reasoning is printed as it streams; remembered.
+  void setShowReasoning(bool show);
   // After a turn in plan mode: carry out the plan, or keep planning.
   void offerPlan();
   void playRedPill();

@@ -322,27 +322,68 @@ CreatedWorktree createTaskWorktree(const QString& dir, const QString& task) {
   throw SmithError("git made the worktree but doesn't list it.");
 }
 
-WorktreeChanges worktreeChanges(const Worktree& worktree) {
-  // A throwaway index: the worktree's own stays as it is.
+WorktreeChanges changesSince(const QString& dir, const QString& base) {
+  // A throwaway index: the checkout's own stays as it is.
   QTemporaryDir temp;
   if (!temp.isValid()) {
     throw SmithError("Could not create a temporary folder for git.");
   }
   const QMap<QString, QString> env{{"GIT_INDEX_FILE", temp.path() + "/index"}};
-  const QString dir = worktree.path;
-  gitOut(dir, {"read-tree", "HEAD"}, env);
+  // A repository without commits yet: everything is new.
+  QString from = base;
+  if (!git(dir, {"rev-parse", "-q", "--verify", base + "^{commit}"}).ok()) {
+    if (base != "HEAD") {
+      throw SmithError(QString("No branch or commit named \"%1\".").arg(base));
+    }
+    from = gitOut(dir, {"hash-object", "-t", "tree", "/dev/null"}).trimmed();
+  }
+  gitOut(dir, {"read-tree", from}, env);
   gitOut(dir, {"add", "-A"}, env);
   WorktreeChanges changes;
-  changes.files = parseChanges(gitOut(dir, {"diff", "--cached", "--no-renames", "--name-status", "-z"}, env),
-                               gitOut(dir, {"diff", "--cached", "--no-renames", "--numstat", "-z"}, env));
+  changes.files = parseChanges(gitOut(dir, {"diff", "--cached", "--no-renames", "--name-status", "-z", from}, env),
+                               gitOut(dir, {"diff", "--cached", "--no-renames", "--numstat", "-z", from}, env));
   for (const FileChange& file : changes.files) {
     changes.added += file.added;
     changes.removed += file.removed;
   }
-  changes.diff = gitOut(dir, {"diff", "--cached", "--no-renames"}, env);
+  changes.diff = gitOut(dir, {"diff", "--cached", "--no-renames", from}, env);
   if (changes.diff.size() > MAX_DIFF_CHARS) {
-    changes.diff = changes.diff.left(MAX_DIFF_CHARS) + "\n… (cut here; the rest is in the worktree)\n";
+    changes.diff = changes.diff.left(MAX_DIFF_CHARS) + "\n… (cut here; the rest is in the checkout)\n";
   }
+  return changes;
+}
+
+QString forkPoint(const QString& dir, const QString& ref) {
+  if (!git(dir, {"rev-parse", "-q", "--verify", ref + "^{commit}"}).ok()) {
+    throw SmithError(QString("No branch or commit named \"%1\".").arg(ref));
+  }
+  const GitResult base = git(dir, {"merge-base", ref, "HEAD"});
+  if (!base.ok()) {
+    throw SmithError(QString("%1 and HEAD have no commit in common.").arg(ref));
+  }
+  return base.out.trimmed();
+}
+
+QString commitAll(const QString& dir, const QString& message) {
+  if (message.trimmed().isEmpty()) {
+    throw SmithError("The commit needs a message.");
+  }
+  if (gitOut(dir, {"status", "--porcelain"}).trimmed().isEmpty()) {
+    throw SmithError("Nothing to commit.");
+  }
+  gitOut(dir, {"add", "-A"});
+  gitOut(dir, {"commit", "-q", "-m", message.trimmed()});
+  return shortSha(dir);
+}
+
+QStringList recentSubjects(const QString& dir, int count) {
+  const GitResult log = git(dir, {"log", QString("-%1").arg(count), "--no-merges", "--format=%s"});
+  return log.ok() ? log.out.split('\n', Qt::SkipEmptyParts) : QStringList();
+}
+
+WorktreeChanges worktreeChanges(const Worktree& worktree) {
+  const QString dir = worktree.path;
+  WorktreeChanges changes = changesSince(dir, "HEAD");
   if (!worktree.branch.isEmpty()) {
     const QString target = currentBranch(mainCheckout(dir));
     if (!target.isEmpty() && target != worktree.branch) {
@@ -418,12 +459,7 @@ LandResult landWorktree(const Worktree& worktree, const QString& message, LandMo
   LandResult result;
   const QString dir = worktree.path;
   if (!gitOut(dir, {"status", "--porcelain"}).trimmed().isEmpty()) {
-    if (message.trimmed().isEmpty()) {
-      throw SmithError("The commit needs a message.");
-    }
-    gitOut(dir, {"add", "-A"});
-    gitOut(dir, {"commit", "-q", "-m", message.trimmed()});
-    result.commit = shortSha(dir);
+    result.commit = commitAll(dir, message);
   }
   if (mode == LandMode::BranchOnly) {
     return result;
@@ -589,8 +625,9 @@ void clearWorktreeOpen(const QString& checkout) {
 
 QString suggestCommitMessage(const std::shared_ptr<Agent>& agent, const Worktree& worktree, const WorktreeChanges& changes,
                              const QString& request, const CancelPtr& cancel) {
-  const QString fallback =
-      changes.files.size() == 1 ? QString("Update %1").arg(QFileInfo(changes.files.first().path).fileName()) : "Changes from " + worktree.branch;
+  const QString fallback = changes.files.size() == 1 ? QString("Update %1").arg(QFileInfo(changes.files.first().path).fileName())
+                           : worktree.branch.isEmpty() ? QString("Update %1 files").arg(changes.files.size())
+                                                       : "Changes from " + worktree.branch;
   if (!agent || changes.files.isEmpty()) {
     return fallback;
   }
@@ -602,10 +639,15 @@ QString suggestCommitMessage(const std::shared_ptr<Agent>& agent, const Worktree
   if (!request.trimmed().isEmpty()) {
     input += "What the user asked for:\n" + request.trimmed().left(2000) + "\n\n";
   }
+  const QStringList recent = recentSubjects(worktree.path, 10);
+  if (!recent.isEmpty()) {
+    input += "Recent commit subjects in this repository:\n" + recent.join('\n') + "\n\n";
+  }
   input += "Files changed:\n" + files.join('\n') + "\n\nDiff:\n" + changes.diff.left(MAX_MESSAGE_DIFF_CHARS);
   const QString instructions =
       "You write git commit messages. Reply with the subject line only: what the change does, in the imperative mood (\"Fix\", \"Add\"), at "
-      "most 72 characters, without quotes or a trailing period.";
+      "most 72 characters, without quotes or a trailing period. When recent subjects are given, match their style: their length, "
+      "capitalization and any prefixes they use.";
   try {
     for (QString line : agent->complete(instructions, input, cancel).split('\n')) {
       static const QRegularExpression wrapping(R"(^[\s"'`*]+|[\s"'`*.]+$)");

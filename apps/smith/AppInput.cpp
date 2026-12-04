@@ -91,9 +91,9 @@ void App::onKey(const Key& key) {
       const auto onPick = m_picker->onPick;
       const auto onAction = m_picker->onAction;
       m_picker.reset();
-      if (chosen.action) {
+      if (!chosen.action.isNull()) {
         if (onAction) {
-          onAction(chosen.value);
+          onAction(chosen.action, chosen.value);
         }
       } else if (onPick) {
         onPick(chosen.value);

@@ -169,7 +169,7 @@ void App::promptText(const QString& title, const QString& initial, std::function
   requestRender();
 }
 
-void App::openPicker(std::unique_ptr<Tui::Picker> picker, std::function<void(const QString&)> onPick, std::function<void(const QString&)> onAction) {
+void App::openPicker(std::unique_ptr<Tui::Picker> picker, std::function<void(const QString&)> onPick, std::function<void(QChar, const QString&)> onAction) {
   m_picker = OpenPicker{std::move(picker), std::move(onPick), std::move(onAction)};
   requestRender();
 }

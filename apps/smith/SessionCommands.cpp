@@ -101,19 +101,28 @@ void SessionCommands::openSessionPicker(bool everywhere) {
   }
   const QString title = everywhere ? "Switch session (all folders)" : "Switch session (this folder; /sessions all for every folder)";
   Tui::PickerOptions options;
-  options.action = Tui::PickerAction{'d', "delete", [this, byId](const Tui::PickerItem& item) {
-                                       if (item.value == m_app.opts().controller.sessions.currentId()) {
-                                         return Tui::PickerAction::Check{{}, "That's the session you're in; switch to another one first."};
-                                       }
-                                       const int turns = byId.value(item.value).turns;
-                                       return Tui::PickerAction::Check{
-                                           QString("Delete \"%1\" (%2) and its tool log?").arg(item.label, plural(turns, "message")), {}};
-                                     }};
+  options.actions.append(Tui::PickerAction{'r', "rename", {}});
+  options.actions.append(Tui::PickerAction{'d', "delete", [this, byId](const Tui::PickerItem& item) {
+                                             if (item.value == m_app.opts().controller.sessions.currentId()) {
+                                               return Tui::PickerAction::Check{{}, "That's the session you're in; switch to another one first."};
+                                             }
+                                             const int turns = byId.value(item.value).turns;
+                                             return Tui::PickerAction::Check{
+                                                 QString("Delete \"%1\" (%2) and its tool log?").arg(item.label, plural(turns, "message")), {}};
+                                           }});
   m_app.openPicker(
       std::make_unique<Tui::Picker>(title, items, current, options),
       [this, byId](const QString& id) { m_app.controller().openSession(id, byId.value(id).cwd); },
-      [this, byId, everywhere](const QString& id) {
-        m_app.controller().deleteSession(id, byId.contains(id) ? byId.value(id).name : id);
+      [this, byId, everywhere](QChar action, const QString& id) {
+        const QString name = byId.contains(id) ? byId.value(id).name : id;
+        if (action == 'r') {
+          m_app.promptText(QString("Rename \"%1\"").arg(name), name, [this, id, name, everywhere](const QString& value) {
+            m_app.controller().renameSession(id, name, value);
+            openSessionPicker(everywhere);
+          });
+          return;
+        }
+        m_app.controller().deleteSession(id, name);
         openSessionPicker(everywhere);
       });
 }

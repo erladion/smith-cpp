@@ -69,6 +69,7 @@ folder argument and the options marked "both".
 | `--delete <id\|name>` | smith | Delete a session and its tool log. Asks first, unless `--yes` is given. |
 | `-p`, `--print <prompt>` | smith | Run one prompt without the interface. The answer goes to stdout and tool calls to stderr. |
 | `-y`, `--yes` | smith | With `--print`, allow every tool call without asking (otherwise those that would ask are refused). With `--delete`, don't ask. |
+| `--batch <file>` | smith | Run the tasks in a Markdown file one after another, each in a task worktree of its own, and print a report. See [Batches](#batches). |
 | `-v`, `--version` | smith | Show the version. |
 | `-h`, `--help` | smith | Show the help. |
 
@@ -82,8 +83,9 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/endpoint [name]` | Pick a configured endpoint, or switch to one by name. |
 | `/model [name]` | Pick a model from the server, or switch to one by name. |
 | `/reasoning [level]` | Pick how much the model thinks: `default`, `off`, `low`, `medium` or `high`. |
+| `/thinking [show\|hide]` | In the terminal: print the model's reasoning as it streams, or show a spinner while it thinks. It's remembered, over the `showReasoning` setting. |
 | `/theme [name]` | Pick how Smith looks: `matrix`, `plain`, `light` or [one of yours](#themes). It switches at once and is remembered. |
-| `/sessions [all]` | Switch to another session from this folder (`all`: from every folder). |
+| `/sessions [all]` | Switch to another session from this folder (`all`: from every folder). In the list, ctrl+r renames one and ctrl+d deletes one. |
 | `/name [name]` | Show or set the current session's name. |
 | `/open` | Pick a project folder: a recent one, or browse to one. |
 | `/new [folder]` | Start a new session, here or in another folder. |
@@ -91,6 +93,8 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/again [session]` | Start a new session with the first message of this session (or of another, by name or id) in the input box, to edit and send. |
 | `/plan [on\|off]` | Switch [plan mode](#plan-mode): the agent reads and plans, but changes nothing until you switch it off. |
 | `/diff` | Show what the agent changed in files this session, file by file, with the whole diff of each. |
+| `/review [branch]` | The model reviews your uncommitted changes, or with a branch, everything since this branch left it (committed or not). It can read the code around the changes but can't change anything during the review. |
+| `/commit [message]` | Commit everything uncommitted, as you. Without a message, it lists the changes and puts `/commit <message>` in the input box, with a message the model wrote in the style of the repository's recent commits: edit it, then press enter. |
 | `/undo` | Undo the last turn: restore the files it changed, and edit your message again. |
 | `/compact` | Summarize the conversation now, to free context. Smith also does this on its own when the context fills. |
 | `/worktree <task>` | Give a task its own worktree: the agent works on a `smith/<task>` branch beside your checkout. |
@@ -154,7 +158,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `toolLog` | `true` | Whether tool calls are logged to `~/.local/share/smith/logs/<session>.jsonl`. |
 | `theme` | `"matrix"` | The [theme](#themes): `"matrix"`, `"plain"`, `"light"` or one of yours. A theme picked with `/theme` takes precedence. |
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
-| `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. |
+| `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. `/thinking` switches it, and what it picks is used from then on. |
 | `protectRunLater` | `true` | Changes to files that run outside the sandbox later always ask, and are reported (see [Files that run later](#files-that-run-later)). |
 | `permissions.allow` | `[]` | What runs without asking: a tool's name, or `"bash:<start of a command>"`. |
 | `permissions.deny` | `[]` | What is always refused, in the same form. |
@@ -561,7 +565,7 @@ commands can't be undone; Smith says which.
   to let it change things without asking.
 - **Sessions** are saved as you go, in `~/.local/share/smith/sessions/`, readable only by you.
   `-c` continues the last one in a folder, `-r` resumes one by name, and `/name` names the
-  current one.
+  current one. ctrl+r in `/sessions` renames any of them.
 
 ## Task worktrees
 
@@ -595,6 +599,37 @@ being able to commit.
 A new worktree only has tracked files: ignored ones (`node_modules`, `.env`, build folders) aren't
 there, so the agent may need to install or build first.
 
+### Batches
+
+A local model costs nothing to run overnight. Write the tasks in a Markdown file, one `## name`
+heading each (named as for `/worktree`), with the prompt under it. Text before the first heading
+goes with every task:
+
+```markdown
+Run make check before you finish, and fix what it finds.
+
+## fix-login
+The login form accepts an empty password when SSO is off. Fix it, with a test.
+
+## version-flag
+Add a --version flag that prints the version from version.h.
+```
+
+`smith --batch tasks.md`, in the repository, runs them one after another, each in a task worktree
+and a session of its own. Progress goes to stderr; at the end a report goes to stdout and to
+`~/.local/share/smith/batches/`. It has a table of the tasks, then for each one how it ended,
+the files it changed, its worktree and session, and the agent's last answer. Ctrl+C stops the task
+under way, and the rest don't start.
+
+- **Nothing is landed.** Look at the work with `/worktrees` in the repository, and land or drop
+  each task. In a task's worktree, `smith -c` continues its session.
+- **Every tool call is allowed**, since nobody is there to ask, so a batch needs the sandbox. The
+  agent can still only change its own worktree. Changes to files that
+  [run outside the sandbox later](#files-that-run-later) (build files, `.envrc`, …) are listed in
+  the report: look at them before you build in that worktree.
+- A batch doesn't start if any task already has a worktree: land or drop it first, or rename the
+  task.
+
 ## The desktop app
 
 `smith-desktop` is the same agent in a window. It has:
@@ -604,8 +639,8 @@ there, so the agent may need to install or build first.
 - **Approvals and questions** in place of the input box while they wait, answered with the same
   keys as in the terminal.
 - **A sidebar** with the project (open a folder, or a recent one), its task worktrees (click to
-  switch, land or drop on hover) and its sessions (switch, start, rename with a double-click,
-  delete); "all" lists every folder's sessions.
+  switch, land or drop on hover) and its sessions (switch, start, rename with ✎ on hover or a
+  double-click on the current one, delete); "all" lists every folder's sessions.
 - **A top bar** to pick the endpoint, model and reasoning level, switch plan mode and the
   sandbox's network, see the session's changes, undo and compact. The status bar shows plan mode,
   the sandbox, how full the context is, the turn's tokens, and background jobs.

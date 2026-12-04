@@ -74,6 +74,7 @@ private Q_SLOTS:
   void runsAWholeTurn();
   void asksAQuestion();
   void switchesSessions();
+  void renamesAnotherSession();
   void deletesAnotherSession();
   void landsATaskWorktree();
   void tooltipsFollowTheTheme();
@@ -270,6 +271,42 @@ void TestDesktop::switchesSessions() {
   // The resumed conversation is replayed: its messages, tools and answers.
   QVERIFY(m_pBackend->transcript()->rowCount() > 10);
   QVERIFY2(g_qmlWarnings.isEmpty(), qPrintable(g_qmlWarnings.join('\n')));
+}
+
+void TestDesktop::renamesAnotherSession() {
+  // Hover a session that isn't the current one, click its ✎, type, enter.
+  const QString other = m_pBackend->sessionId();
+  m_pBackend->newSession();
+  const QString current = m_pBackend->sessionId();
+  auto nameOf = [&](const QString& id) {
+    for (const QVariant& session : m_pBackend->sessions()) {
+      if (session.toMap().value("id").toString() == id) {
+        return session.toMap().value("name").toString();
+      }
+    }
+    return QString();
+  };
+  auto* window = qobject_cast<QQuickWindow*>(root());
+  QQuickItem* row = nullptr;
+  QTRY_VERIFY((row = findItem(window->contentItem(), "session:" + other)));
+  QQuickItem* edit = findItem(row, "renameSession");
+  QVERIFY(edit);
+  QTest::mouseMove(window, row->mapToScene(QPointF(row->width() / 2, row->height() / 2)).toPoint());
+  QTRY_VERIFY(edit->isVisible());
+  const QPoint at = edit->mapToScene(QPointF(edit->width() / 2, edit->height() / 2)).toPoint();
+  QTest::mouseMove(window, at);
+  QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, at);
+
+  QQuickItem* field = findItem(row, "renameField");
+  QVERIFY(field);
+  QTRY_VERIFY(field->isVisible() && field->hasActiveFocus());
+  field->setProperty("text", "renamed elsewhere");
+  QTest::keyClick(window, Qt::Key_Return);
+  QTRY_COMPARE(nameOf(other), QString("renamed elsewhere"));
+  QCOMPARE(m_pBackend->sessionId(), current);
+  QVERIFY2(g_qmlWarnings.isEmpty(), qPrintable(g_qmlWarnings.join('\n')));
+  // Back where the next test expects to start.
+  m_pBackend->openSession(other);
 }
 
 void TestDesktop::deletesAnotherSession() {

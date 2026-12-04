@@ -15,8 +15,9 @@ struct PickerItem {
   QString hint;
 };
 
-// A second thing to do with an item, on ctrl+<key> (e.g. delete it). `check`
-// returns the question to confirm with y/n, or why it can't be done.
+// Something else to do with an item, on ctrl+<key> (e.g. delete it). `check`
+// returns why it can't be done, or the question to confirm with y/n; with
+// neither, the action is chosen at once.
 struct PickerAction {
   QChar key;
   QString hint;
@@ -32,7 +33,7 @@ struct PickerOptions {
   QString back;
   // Replaces the default key help line.
   QString help;
-  std::optional<PickerAction> action;
+  QList<PickerAction> actions;
 };
 
 // A list moved through with ↑/↓ and narrowed down by typing.
@@ -40,8 +41,8 @@ class Picker {
 public:
   struct Chosen {
     QString value;
-    // Whether it was the action (confirmed), not a plain pick.
-    bool action = false;
+    // The key of the action chosen; null for a plain pick.
+    QChar action;
   };
 
   enum class Outcome { Continue, Cancel, Chose };
@@ -65,7 +66,12 @@ private:
   PickerOptions m_options;
   QString m_filter;
   int m_index = 0;
-  std::optional<QPair<PickerItem, QString>> m_confirming;
+  struct Confirming {
+    PickerItem item;
+    QString ask;
+    QChar action;
+  };
+  std::optional<Confirming> m_confirming;
   QString m_refusal;
   Chosen m_chosen;
 };

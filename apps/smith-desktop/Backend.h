@@ -189,7 +189,7 @@ public:
   Q_INVOKABLE void newSession(const QString& folder = {});
   Q_INVOKABLE void openSession(const QString& id);
   Q_INVOKABLE void deleteSession(const QString& id);
-  Q_INVOKABLE void renameSession(const QString& name);
+  Q_INVOKABLE void renameSession(const QString& id, const QString& name);
   Q_INVOKABLE void refreshSessions();
   // A folder from a dialog (file:// URL) or typed path; starts a new session there.
   Q_INVOKABLE void openProject(const QString& folder);

@@ -23,6 +23,15 @@ QString helpText() {
          "      y / a / n answer an approval · ctrl+n new session · ctrl+o open a folder · ctrl+k pick a model";
 }
 
+QString nameOf(const QVariantList& sessions, const QString& id) {
+  for (const QVariant& session : sessions) {
+    if (session.toMap().value("id").toString() == id) {
+      return session.toMap().value("name").toString();
+    }
+  }
+  return id;
+}
+
 } // namespace
 
 // ---- commands ----
@@ -122,19 +131,11 @@ void Backend::openSession(const QString& id) {
 }
 
 void Backend::deleteSession(const QString& id) {
-  QString name = id;
-  for (const QVariant& session : m_sessions) {
-    if (session.toMap().value("id").toString() == id) {
-      name = session.toMap().value("name").toString();
-    }
-  }
-  m_controller.deleteSession(id, name);
+  m_controller.deleteSession(id, nameOf(m_sessions, id));
 }
 
-void Backend::renameSession(const QString& name) {
-  if (!name.trimmed().isEmpty()) {
-    m_controller.nameSession(name);
-  }
+void Backend::renameSession(const QString& id, const QString& name) {
+  m_controller.renameSession(id, nameOf(m_sessions, id), name);
 }
 
 } // namespace Smith::Desktop

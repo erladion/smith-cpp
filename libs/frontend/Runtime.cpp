@@ -456,7 +456,13 @@ SessionControl Runtime::sessions() {
     }
     return OpenedSession{opened.messages, opened.session->model(), opened.session->endpoint(), opened.session->cwd(), opened.session->lastUsed()};
   };
-  control.rename = [self](const QString& name) { self->session()->rename(name); };
+  control.rename = [self](const QString& id, const QString& name) {
+    if (id == self->session()->id()) {
+      self->session()->rename(name);
+    } else {
+      renameSession(id, name);
+    }
+  };
   control.remove = [self](const QString& id) {
     if (id == self->session()->id()) {
       throw SmithError("That's the current session.");

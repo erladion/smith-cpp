@@ -97,6 +97,15 @@ struct WorktreeChanges {
 
 // What changed in a worktree, without touching its index. Throws SmithError.
 WorktreeChanges worktreeChanges(const Worktree& worktree);
+// What differs between the commit `base` and the files in the checkout `dir`,
+// new files included, without touching its index. Throws SmithError.
+WorktreeChanges changesSince(const QString& dir, const QString& base);
+// Where HEAD branched off `ref` (their merge base). Throws SmithError.
+QString forkPoint(const QString& dir, const QString& ref);
+// Commits everything uncommitted in the checkout `dir`; returns the new commit's short id. Throws SmithError.
+QString commitAll(const QString& dir, const QString& message);
+// The subjects of the last `count` commits (no merges); empty without any.
+QStringList recentSubjects(const QString& dir, int count);
 
 struct FileDiff {
   FileChange change;
