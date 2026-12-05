@@ -28,6 +28,8 @@ struct ToolContext {
   // File tools call these around each write, so the turn can be undone.
   std::function<void(const QString& file)> beforeWrite;
   std::function<void(const QString& file, const QByteArray& content)> afterWrite;
+  // After deleting a file, or moving it away (beforeWrite first, as for a write).
+  std::function<void(const QString& file)> afterRemove;
   // Whether images read_file opens go to the model: not once the server has refused them.
   bool showImages = true;
 
@@ -68,6 +70,10 @@ struct ToolDef {
   std::optional<bool> subagents;
   // Runs inside the sandbox when one is active (shown in the approval prompt).
   bool sandboxed = false;
+  // For a tool that isn't read-only and has no preview: it changes no files,
+  // or tells undo about each it changes (beforeWrite, afterWrite, afterRemove).
+  // Otherwise its changes are taken to be ones undo can't see, as bash's are.
+  bool tracked = false;
   // What a call gets beyond what commands get, for the approval prompt: "the network, JIRA_TOKEN".
   QString extraAccess;
   // One-line description of a call, shown in the transcript and approval prompt.

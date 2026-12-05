@@ -8,6 +8,7 @@ add_library(smith_core STATIC
   Context.cpp
   CustomTools.cpp
   Diff.cpp
+  EditMatch.cpp
   Dirs.cpp
   Errors.cpp
   Glob.cpp
@@ -20,6 +21,7 @@ add_library(smith_core STATIC
   Jobs.cpp
   Json.cpp
   LoopDetector.cpp
+  Memory.cpp
   Paths.cpp
   Permissions.cpp
   Preferences.cpp
@@ -45,6 +47,7 @@ add_library(smith_core STATIC
   tools/CommitTool.cpp
   tools/FileTools.cpp
   tools/JobTools.cpp
+  tools/MemoryTools.cpp
   tools/SearchTools.cpp
   tools/SkillTool.cpp
   tools/TaskTool.cpp

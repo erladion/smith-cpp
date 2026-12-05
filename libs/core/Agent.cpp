@@ -56,7 +56,7 @@ const QString IMAGES_REFUSED = "[Smith: the server refused the request with the 
 } // namespace
 
 Agent::Agent(AgentOptions options) : m_options(std::move(options)) {
-  m_history = Messages{Message{{"role", "system"}, {"content", m_options.systemPrompt}}} + repairHistory(m_options.history);
+  m_history = Messages{systemMessage()} + repairHistory(m_options.history);
   m_tools = m_options.tools;
   if (!m_options.subagentPrompt.isEmpty()) {
     m_tools.append(
@@ -68,6 +68,9 @@ Agent::Agent(AgentOptions options) : m_options(std::move(options)) {
   if (m_options.commits) {
     m_tools.append(commitTool(CommitHooks{[this](const QString& file) { return originalOf(file); },
                                           [this](const QStringList& files) { committed(files); }}));
+  }
+  if (m_options.memory && m_options.memoryTools) {
+    m_tools << memoryTools(*m_options.memory);
   }
   if (m_options.ask) {
     m_tools.append(askTool([this](const Question& question, const ToolContext& ctx) { return askUser(question, ctx.cancel); }));
@@ -165,7 +168,16 @@ Messages Agent::messages() const {
   return m_history;
 }
 
+Message Agent::systemMessage() const {
+  const QString memory = m_options.memory ? Memory::promptSection(m_options.memory->entries()) : QString();
+  return Message{{"role", "system"}, {"content", m_options.systemPrompt + memory}};
+}
+
 void Agent::reset() {
+  {
+    QMutexLocker lock(&m_mutex);
+    m_history.first() = systemMessage();
+  }
   replaceHistory({});
   {
     QMutexLocker lock(&m_mutex);
@@ -180,7 +192,7 @@ void Agent::reset() {
 void Agent::loadConversation(const Messages& messages) {
   {
     QMutexLocker lock(&m_mutex);
-    m_history = Messages{m_history.first()} + repairHistory(messages);
+    m_history = Messages{systemMessage()} + repairHistory(messages);
     m_measured.reset();
     m_turns.clear();
     m_planned = false;

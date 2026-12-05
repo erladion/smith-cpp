@@ -82,6 +82,9 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
                           : "\n- Git: commit with the commit tool when the user asks you to, or once a piece of work they asked for is finished and "
                             "checked; never halfway through. Name exactly the files you changed for it: they're committed and nothing else, so "
                             "the user's own uncommitted changes stay out. Don't commit with git in the shell.";
+  const QString memory = !extras.memory ? QString()
+                         : "\n- When the user asks you to remember something for later sessions, save it with remember (not in a file); when they "
+                           "ask you to forget something, or say a remembered note is wrong, use forget. Don't save anything they didn't ask for.";
   const QString workers = extras.workers ? "\n- A task call with can_write hands a sub-agent a piece of work to do, not only to look into: use it for parts of a "
                                            "larger job that stand on their own. Say exactly which files are its to change, and never give two "
                                            "sub-agents running at once the same files. Check what comes back before you build on it."
@@ -96,7 +99,8 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
              "\n"
              "How to work:\n"
              "- Use the tools to look at the actual code before answering questions about it or changing it.\n"
-             "- Read a file before editing it. Use edit_file for targeted changes and write_file for new files or full rewrites.\n"
+             "- Read a file before editing it. Use edit_file for targeted changes and write_file for new files or full rewrites. Delete and "
+             "move files with delete_file and move_file rather than rm and mv: the user can undo those.\n"
              "- File paths are relative to the working directory. You can only change files inside it. read_file, list_files, grep and glob can "
              "also read outside it (absolute paths, ../, ~/); the user is asked first, and credential folders are off limits.\n"
              "- Shell commands run non-interactively in bash. Prefer quick, targeted commands and avoid ones that wait for input.%3\n"
@@ -119,7 +123,7 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
              "adjust your plan.\n"
              "- When the task is done, reply with a short summary of what you did. The terminal renders basic Markdown (bold, italics, inline "
              "code, lists, headings, fenced code blocks) but not tables or images.")
-             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask, worktree + commits, workers) +
+             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask, worktree + commits, workers + memory) +
          sandboxSection(extras.sandbox) + contextSections(extras);
 }
 
@@ -150,7 +154,7 @@ QString buildWorkerPrompt(const QString& cwd, const PromptExtras& extras) {
                                : QString("\n- Git: this is a worktree made for the task, on the branch %1. Leave your changes uncommitted.").arg(extras.worktreeBranch);
   return QString(
              "You are a sub-agent of a coding agent working in the user's terminal. You've been given one piece of work. Do it with the tools: read "
-             "and search files, change them with edit_file and write_file, and run shell commands. Then reply with a report.\n"
+             "and search files, change them with edit_file and write_file (delete_file and move_file to delete and move them), and run shell commands. Then reply with a report.\n"
              "\n"
              "Environment:\n"
              "- Working directory: %1\n"

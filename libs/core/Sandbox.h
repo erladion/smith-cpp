@@ -112,6 +112,11 @@ public:
   virtual void writeBytes(const QString& file, const QByteArray& content, const QString& project) = 0;
   // The same, for text, as UTF-8.
   void writeFile(const QString& file, const QString& content, const QString& project);
+  // Deletes a file, where commands could. Throws SmithError with a code.
+  virtual void removeFile(const QString& file, const QString& project) = 0;
+  // Moves a file, creating the folder it goes to, where commands could; never
+  // over another file. Throws SmithError with a code.
+  virtual void moveFile(const QString& from, const QString& to, const QString& project) = 0;
   // See SandboxPath; nullopt for ordinary paths.
   virtual std::optional<SandboxPath> sandboxPath(const QString& path, const QString& project) = 0;
   // What the model should know about where its commands run, for the system prompt.
@@ -145,6 +150,9 @@ bool isHiddenFromAgent(const QString& file);
 
 // A SmithError (with a code) from what cat, mkdir or bash printed.
 SmithError fileError(const QString& stderrText, const QString& file, const QString& op);
+
+// For bash -c, with the file and where it goes as $1 and $2: moves it, never over another file.
+extern const QString MOVE_SCRIPT;
 
 // Deletes a folder even when it holds read-only directories.
 void removeTree(const QString& dir);

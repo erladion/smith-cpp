@@ -9,6 +9,7 @@
 #include "core/Prompt.h"
 #include "core/Server.h"
 #include "core/Toolchain.h"
+#include "core/Undo.h"
 #include "core/tools/Tools.h"
 
 #include <QDirIterator>
@@ -32,6 +33,9 @@ private Q_SLOTS:
   void readFileRefusesBinary();
   void readFileShowsImages();
   void editFileRequiresUniqueMatch();
+  void editFileForgivesWhitespace();
+  void editFileKeepsWindowsLineEndings();
+  void deleteAndMoveFilesCanBeUndone();
   void writesStayInsideEvenThroughSymlink();
   void writesReplaceWholeFiles();
   void readsOutsideAskForApproval();
@@ -177,6 +181,116 @@ void TestTools::editFileRequiresUniqueMatch() {
   const ToolResult all = call(editFileTool(), {{"path", "b.txt"}, {"old_string", "x = 1"}, {"new_string", "x = $&2"}, {"replace_all", true}});
   QVERIFY(!all.isError);
   QCOMPARE(read(m_pDir->file("b.txt")), QString("x = $&2\nx = $&2\n"));
+}
+
+void TestTools::editFileForgivesWhitespace() {
+  write(m_pDir->file("loose/a.cpp"), "int main() {\n\tif (x) {\n\t\tgo();  \n\t}\n}\n");
+  // Whitespace at line ends that the model left out.
+  ToolResult result = call(editFileTool(), {{"path", "loose/a.cpp"}, {"old_string", "\t\tgo();\n\t}"}, {"new_string", "\t\tgo(1);\n\t}"}});
+  QVERIFY2(!result.isError, qPrintable(result.content));
+  QCOMPARE(result.content, QString("Replaced 1 occurrence in loose/a.cpp (+1 -1 lines).\nold_string matched lines 3-4 only with whitespace at line ends ignored."));
+  QCOMPARE(read(m_pDir->file("loose/a.cpp")), QString("int main() {\n\tif (x) {\n\t\tgo(1);\n\t}\n}\n"));
+  // Spaces where the file has tabs: new_string comes out in tabs, at the file's depth.
+  result = call(editFileTool(), {{"path", "loose/a.cpp"},
+                                 {"old_string", "    if (x) {\n        go(1);\n    }\n"},
+                                 {"new_string", "    if (x) {\n        go(2);\n        stop();\n    }\n"}});
+  QVERIFY2(!result.isError, qPrintable(result.content));
+  QVERIFY_MATCH(result.content, "\nold_string matched lines 2-4 only with indentation ignored, so new_string was indented to fit\\.$");
+  QCOMPARE(read(m_pDir->file("loose/a.cpp")), QString("int main() {\n\tif (x) {\n\t\tgo(2);\n\t\tstop();\n\t}\n}\n"));
+  // Less indented than the file: moved in, keeping its own steps.
+  write(m_pDir->file("loose/b.py"), "def f():\n    if x:\n        return 1\n");
+  result = call(editFileTool(), {{"path", "loose/b.py"}, {"old_string", "if x:\n    return 1"}, {"new_string", "if x:\n    return 2\nreturn 3"}});
+  QVERIFY2(!result.isError, qPrintable(result.content));
+  QCOMPARE(read(m_pDir->file("loose/b.py")), QString("def f():\n    if x:\n        return 2\n    return 3\n"));
+
+  // Matching several places with whitespace ignored is no match.
+  write(m_pDir->file("loose/c.yml"), "x:\n  a: 1\ny:\n  a: 1\n");
+  result = call(editFileTool(), {{"path", "loose/c.yml"}, {"old_string", "\ta: 1"}, {"new_string", "\ta: 2"}});
+  QVERIFY(result.isError);
+  QCOMPARE(result.content, QString("old_string isn't in loose/c.yml exactly, and with whitespace ignored it matches 2 places (line 2, line 4). Include "
+                                   "more of the lines around it, copied exactly."));
+  // Not there at all: the closest lines, to copy from.
+  write(m_pDir->file("loose/d.ts"), "import x from 'x';\n\nfunction login(user) {\n  check(user.password);\n  return token(user);\n}\n");
+  result = call(editFileTool(), {{"path", "loose/d.ts"}, {"old_string", "  check(user.pasword);\n  return tokens(user);"}, {"new_string", "x"}});
+  QVERIFY(result.isError);
+  QCOMPARE(result.content, QString("old_string was not found in loose/d.ts, not even with whitespace ignored. The closest is lines 4-5:\n"
+                                   "4\t  check(user.password);\n5\t  return token(user);\n"
+                                   "Copy old_string from there exactly (without the line numbers), or read the file again."));
+  result = call(editFileTool(), {{"path", "loose/d.ts"}, {"old_string", "nothing like it at all"}, {"new_string", "x"}});
+  QCOMPARE(result.content, QString("old_string was not found in loose/d.ts, not even with whitespace ignored. Read the file and copy the text exactly."));
+  result = call(editFileTool(), {{"path", "loose/d.ts"}, {"old_string", "  check(user.pasword);"}, {"new_string", "x"}, {"replace_all", true}});
+  QVERIFY_MATCH(result.content, "^old_string was not found in loose/d\\.ts\\. The closest is line 4:");
+}
+
+void TestTools::editFileKeepsWindowsLineEndings() {
+  auto bytes = [&](const QString& name) {
+    QFile file(m_pDir->file(name));
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+  };
+  auto put = [&](const QString& name, const QByteArray& content) {
+    QFile file(m_pDir->file(name));
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write(content);
+  };
+  put("crlf.h", "one\r\ntwo\r\nthree\r\n");
+  // Read as plain lines, with a word about the endings.
+  QCOMPARE(call(readFileTool(), {{"path", "crlf.h"}}).content,
+           QString("1\tone\n2\ttwo\n3\tthree\n\n[Its lines end with \\r\\n. edit_file and write_file keep that: write plain line breaks.]"));
+  // An edit across lines finds them, and the endings stay.
+  ToolResult result = call(editFileTool(), {{"path", "crlf.h"}, {"old_string", "one\ntwo\n"}, {"new_string", "1\n2\n2.5\n"}});
+  QVERIFY2(!result.isError, qPrintable(result.content));
+  QCOMPARE(bytes("crlf.h"), QByteArray("1\r\n2\r\n2.5\r\nthree\r\n"));
+  QCOMPARE(diffStats(*result.diff).added, 3);
+  for (const DiffLine& line : *result.diff) {
+    QVERIFY(!line.text.contains('\r'));
+  }
+  // A rewrite keeps them too; the diff shows only what changed.
+  result = call(writeFileTool(), {{"path", "crlf.h"}, {"content", "1\n2\n3\n"}});
+  QCOMPARE(result.content, QString("Wrote crlf.h (+1 -2 lines, keeping its \\r\\n line endings)."));
+  QCOMPARE(bytes("crlf.h"), QByteArray("1\r\n2\r\n3\r\n"));
+  // Mixed endings: edited as they are.
+  put("mixed.txt", "a\r\nb\nc\r\n");
+  QVERIFY(!call(editFileTool(), {{"path", "mixed.txt"}, {"old_string", "b"}, {"new_string", "B"}}).isError);
+  QCOMPARE(bytes("mixed.txt"), QByteArray("a\r\nB\nc\r\n"));
+  call(writeFileTool(), {{"path", "fresh.txt"}, {"content", "a\nb\n"}});
+  QCOMPARE(bytes("fresh.txt"), QByteArray("a\nb\n"));
+}
+
+void TestTools::deleteAndMoveFilesCanBeUndone() {
+  auto checkpoint = std::make_shared<Checkpoint>();
+  ToolContext ctx = m_ctx;
+  ctx.beforeWrite = [checkpoint](const QString& file) { checkpoint->beforeWrite(file); };
+  ctx.afterWrite = [checkpoint](const QString& file, const QByteArray& content) { checkpoint->afterWrite(file, content); };
+  ctx.afterRemove = [checkpoint](const QString& file) { checkpoint->afterRemove(file); };
+  write(m_pDir->file("gone/a.txt"), "one\ntwo\n");
+  write(m_pDir->file("gone/b.sh"), "echo hi\n");
+  chmod(m_pDir->file("gone/b.sh"), 0755);
+
+  const ToolDef remove = deleteFileTool();
+  const ToolDef move = moveFileTool();
+  QVERIFY(remove.tracked && move.tracked);
+  QCOMPARE(remove.check({{"paths", QJsonArray{"gone/a.txt", "./gone/a.txt"}}}, ctx).note, QString("Deletes 1 file; /undo can put it back:\n  gone/a.txt (2 lines)"));
+  QCOMPARE(remove.summarize({{"paths", QJsonArray{"a", "b", "c", "d", "e"}}}), QString("a, b, c and 2 more"));
+  QVERIFY_THROWS_MATCH(remove.check({{"paths", QJsonArray{"gone"}}}, ctx), "^gone is a folder: delete_file deletes files");
+  QVERIFY_THROWS_MATCH(remove.check({{"paths", QJsonArray{"gone/none.txt"}}}, ctx), "^gone/none\\.txt doesn't exist\\.$");
+  QVERIFY_THROWS_MATCH(remove.check({{"paths", QJsonArray{".git/config"}}}, ctx), "Refusing to modify \\.git");
+  QVERIFY_THROWS_MATCH(move.check({{"from", "gone/a.txt"}, {"to", "gone/b.sh"}}, ctx), "^gone/b\\.sh already exists");
+  QVERIFY_THROWS_MATCH(move.check({{"from", "gone/a.txt"}, {"to", "../away.txt"}}, ctx), "outside the working directory");
+  QCOMPARE(move.summarize({{"from", "a"}, {"to", "b"}}), QString::fromUtf8("a \u2192 b"));
+  QCOMPARE(move.touches({{"from", "a"}, {"to", "b"}}), QStringList({"a", "b"}));
+
+  QCOMPARE(run(remove, {{"paths", QJsonArray{"gone/a.txt"}}}, ctx).content, QString("Deleted gone/a.txt."));
+  QVERIFY(!QFileInfo::exists(m_pDir->file("gone/a.txt")));
+  QCOMPARE(run(move, {{"from", "gone/b.sh"}, {"to", "moved/deep/run.sh"}}, ctx).content, QString("Moved gone/b.sh to moved/deep/run.sh."));
+  QVERIFY(!QFileInfo::exists(m_pDir->file("gone/b.sh")));
+  QCOMPARE(read(m_pDir->file("moved/deep/run.sh")), QString("echo hi\n"));
+  QVERIFY2(QFileInfo(m_pDir->file("moved/deep/run.sh")).isExecutable(), "a move keeps the file as it is");
+
+  const RestoreResult restored = restore(*checkpoint);
+  QCOMPARE(restored.skipped, QStringList());
+  QCOMPARE(read(m_pDir->file("gone/a.txt")), QString("one\ntwo\n"));
+  QCOMPARE(read(m_pDir->file("gone/b.sh")), QString("echo hi\n"));
+  QVERIFY(!QFileInfo::exists(m_pDir->file("moved/deep/run.sh")));
 }
 
 void TestTools::writesReplaceWholeFiles() {

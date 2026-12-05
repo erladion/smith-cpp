@@ -243,6 +243,27 @@ public:
     }
   }
 
+  void removeFile(const QString& file, const QString&) override {
+    if (!QFileInfo::exists(file) && !QFileInfo(file).isSymLink()) {
+      throw SmithError(QString("ENOENT: no such file or directory, delete '%1'").arg(file), "ENOENT");
+    }
+    QFile handle(file);
+    if (!handle.remove()) {
+      throw SmithError(QString("Could not delete %1: %2").arg(file, handle.errorString()), "EACCES");
+    }
+  }
+
+  void moveFile(const QString& from, const QString& to, const QString&) override {
+    if (QFileInfo::exists(to) || QFileInfo(to).isSymLink()) {
+      throw SmithError(QString("EEXIST: file already exists, move '%1'").arg(to), "EEXIST");
+    }
+    QDir().mkpath(QFileInfo(to).path());
+    QFile handle(from);
+    if (!handle.rename(to)) {
+      throw SmithError(QString("Could not move %1 to %2: %3").arg(from, to, handle.errorString()), "EACCES");
+    }
+  }
+
   std::optional<SandboxPath> sandboxPath(const QString&, const QString&) override { return std::nullopt; }
 
   QStringList promptNotes(const QString&) const override {
@@ -344,6 +365,20 @@ public:
     const ProcessResult result = runProcess(programSpec("bash", {"-c", script, "bash", file}, project, {}), options);
     if (!result.started || result.exitCode != 0) {
       throw fileError(result.started ? utf8(result.err) : result.startError, file, "write");
+    }
+  }
+
+  void removeFile(const QString& file, const QString& project) override {
+    const ProcessResult result = runProcess(programSpec("rm", {"--", file}, project, {}));
+    if (!result.started || result.exitCode != 0) {
+      throw fileError(result.started ? utf8(result.err) : result.startError, file, "delete");
+    }
+  }
+
+  void moveFile(const QString& from, const QString& to, const QString& project) override {
+    const ProcessResult result = runProcess(programSpec("bash", {"-c", MOVE_SCRIPT, "bash", from, to}, project, {}));
+    if (!result.started || result.exitCode != 0) {
+      throw fileError(result.started ? utf8(result.err) : result.startError, from, "move");
     }
   }
 
@@ -591,6 +626,10 @@ bool isHiddenFromAgent(const QString& file) {
   return false;
 }
 
+const QString MOVE_SCRIPT = R"SH(if [ -e "$2" ] || [ -L "$2" ]; then echo "mv: '$2': File exists" >&2; exit 1; fi
+mkdir -p -- "$(dirname -- "$2")" && mv -n -T -- "$1" "$2" || exit 1
+if [ -e "$1" ]; then echo "mv: '$2': File exists" >&2; exit 1; fi)SH";
+
 SmithError fileError(const QString& stderrText, const QString& file, const QString& op) {
   struct Known {
     QRegularExpression pattern;
@@ -600,6 +639,7 @@ SmithError fileError(const QString& stderrText, const QString& file, const QStri
   const QList<Known> known = {
       {QRegularExpression("No such file or directory"), "ENOENT", QString("ENOENT: no such file or directory, %1 '%2'").arg(op, file)},
       {QRegularExpression("Is a directory"), "EISDIR", QString("EISDIR: illegal operation on a directory, %1 '%2'").arg(op, file)},
+      {QRegularExpression("File exists"), "EEXIST", QString("EEXIST: file already exists, %1 '%2'").arg(op, file)},
       {QRegularExpression("Not a directory"), "ENOTDIR", QString("ENOTDIR: not a directory, %1 '%2'").arg(op, file)},
       {QRegularExpression("Permission denied"), "EACCES", QString("EACCES: permission denied, %1 '%2'").arg(op, file)},
       {QRegularExpression("Read-only file system"), "EROFS",
@@ -612,7 +652,7 @@ SmithError fileError(const QString& stderrText, const QString& file, const QStri
     }
   }
   const QString trimmed = stderrText.trimmed();
-  return SmithError(trimmed.isEmpty() ? QString("Could not %1 %2").arg(op == "open" ? "read" : "write", file) : trimmed);
+  return SmithError(trimmed.isEmpty() ? QString("Could not %1 %2").arg(op == "open" ? QString("read") : op, file) : trimmed);
 }
 
 void removeTree(const QString& dir) {

@@ -95,6 +95,9 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/diff` | Show what the agent changed in files this session, file by file, with the whole diff of each. |
 | `/review [branch]` | The model reviews your uncommitted changes, or with a branch, everything since this branch left it (committed or not). It can read the code around the changes but can't change anything during the review. |
 | `/commit [message] [-- files]` | Commit the files the agent changed in this session, or the ones named after `--`, as you; nothing else (see [Committing](#committing)). Without a message, it lists them and puts `/commit <message> -- <files>` in the input box, with a message the model wrote in the style of the repository's recent commits: edit it, then press enter. |
+| `/remember <text>` | Save a note to this project's [memory](#memory): every new session here starts with it. |
+| `/memory` | List what's remembered for this project, numbered, and where the file is. |
+| `/forget <number\|text>` | Remove a note from memory, by its number in `/memory` or a part of its text. |
 | `/undo` | Undo the last turn: restore the files it changed, and edit your message again. |
 | `/compact` | Summarize the conversation now, to free context. Smith also does this on its own when the context fills. |
 | `/worktree <task>` | Give a task its own worktree: the agent works on a `smith/<task>` branch beside your checkout. |
@@ -160,6 +163,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
 | `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. `/thinking` switches it, and what it picks is used from then on. |
 | `commitTool` | `false` | Give the model the `commit` tool (see [Committing](#committing)). |
+| `memory` | `true` | Start each session with the project's [memory](#memory), and give the model the `remember` and `forget` tools. |
 | `protectRunLater` | `true` | Changes to files that run outside the sandbox later always ask, and are reported (see [Files that run later](#files-that-run-later)). |
 | `permissions.allow` | `[]` | What runs without asking: a tool's name, or `"bash:<start of a command>"`. |
 | `permissions.deny` | `[]` | What is always refused, in the same form. |
@@ -332,14 +336,17 @@ These are the tools the model gets:
 |---|---|---|
 | `read_file` | Read a file, or part of one. An image is shown to the model as a picture. | Only outside the project. |
 | `list_files`, `glob`, `grep` | Find files and search their contents. | Only outside the project. |
-| `edit_file` | Replace text in a file, with one or several edits in a call (all or nothing). | Yes, with a diff. |
+| `edit_file` | Replace text in a file, with one or several edits in a call (all or nothing). When the text isn't there exactly, a single place that matches with whitespace ignored will do; otherwise the error shows the closest lines. | Yes, with a diff. |
 | `write_file` | Create or overwrite a file. | Yes, with a diff. |
+| `delete_file` | Delete files (not folders). | Yes, with the files. |
+| `move_file` | Move or rename a file (not a folder), never over another. | Yes. |
 | `bash` | Run a shell command in the sandbox, optionally in the background. | Yes. |
 | `bash_output`, `bash_kill` | Read a background command's output, or stop it. | No. |
 | `todo_write` | Keep the checklist the model plans with. | No. |
 | `ask_user` | Ask you a question with choices. | It is the question. |
 | `skill` | Load a skill's instructions. | No. |
 | `commit` | Commit the files it names, and nothing else. Only with `commitTool` on (see [Committing](#committing)). | Yes, with the files. |
+| `remember`, `forget` | Save a note to the project's [memory](#memory), or remove one. Only when you ask it to. | Yes, with the note. |
 | `task` | Hand a piece of work to a sub-agent. With `can_write`, the sub-agent can change files too; its changes ask through the main agent. | No. |
 
 ### Adding your own tools
@@ -474,6 +481,30 @@ projects, then one in each folder from the repository's root down to the project
 folder with no `AGENTS.md`, a `CLAUDE.md` is used instead. Put your conventions, build commands
 and anything else the model should know there.
 
+They're read when Smith starts and when you switch project. They go in the system prompt, which
+is sent with every request.
+
+### Memory
+
+Memory is for what you'd otherwise tell the model again in every session: your own preferences,
+corrections, where things are. It's yours rather than the repository's, so nothing in the
+project changes.
+
+- `/remember <text>` saves a note. Telling the model "remember that…" does the same through its
+  `remember` tool, after you approve the note. The model is told to save only what you ask it to.
+- `/memory` lists the notes, and `/forget <number>` removes one. The model has a `forget` tool too.
+- Every session in the project starts with the notes at the end of its system prompt, sub-agents'
+  included. A note saved during a session reaches the model in the next one (`/new` too). The
+  session it was saved in already knows it if the model saved it, but not if you used `/remember`.
+- The notes are in `~/.config/smith/memory/<folder>-<hash>.md`, one per line starting with `- `.
+  Edit the file as you like; other lines are left alone and not sent.
+- A project is a repository (task worktrees share the main checkout's memory), or a folder outside
+  one.
+- Notes go with every request, so keep them short: one can have at most 500 characters, and all of
+  them together 8000.
+- `"memory": false` in the config turns it off. Runs nobody watches, such as batches, read memory
+  but don't get the tools.
+
 ## Safety
 
 ### The sandbox
@@ -513,9 +544,22 @@ command changed.
 
 ### Undo
 
-`/undo` restores every file the last turn changed with the file tools and puts your message back
-in the input box. Files that changed again since then are left alone, and changes made by shell
-commands can't be undone; Smith says which.
+`/undo` restores every file the last turn changed with the file tools (deleted and moved ones
+too) and puts your message back in the input box. Files that changed again since then are left
+alone, and changes made by shell commands can't be undone; Smith says which. That's why the model
+is told to delete and move files with `delete_file` and `move_file` rather than `rm` and `mv`.
+
+### Line endings and whitespace
+
+A file whose lines all end in `\r\n` is shown to the model with plain line breaks, and `edit_file`
+and `write_file` write it back with `\r\n`, so a diff shows only what changed. A file with mixed
+endings is left as it is.
+
+Models often get whitespace in `old_string` slightly wrong. When `edit_file` can't find it exactly,
+it tries again line by line, first ignoring whitespace at line ends, then indentation too. A
+single match is edited, with `new_string` indented to fit (in tabs where the file uses them), and
+the model is told so. Several matches, or none, are an error. With none, the error shows the lines
+that come closest, so the model can copy them instead of reading the file again.
 
 ### Committing
 
@@ -762,8 +806,10 @@ libs/core/                the agent, no UI. Agent.* is the loop and its turns; A
   Permissions.*           allow and deny rules
   Process.*, Jobs.*       QProcess runs in their own process group; background jobs
   Git.*                   Smith's own git work: changes, commits of named files
+  Memory.*                the project's memory file: notes, limits, its system prompt section
   Tool.*, CustomTools.*   tool definitions, JSON Schema validation, output truncation; tool.json tools
   tools/                  the built-in tools
+  EditMatch.*             edit_file's matching with whitespace ignored, and closest lines
   ...                     think-tag parser, diff (Myers), undo checkpoints, run-later files,
                           images and @ mentions, file listing, skills, AGENTS.md loading,
                           system prompt

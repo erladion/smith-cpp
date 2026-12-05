@@ -11,6 +11,7 @@
 #include "core/Prompt.h"
 #include "core/Images.h"
 #include "core/LoopDetector.h"
+#include "core/Memory.h"
 #include "core/Mentions.h"
 #include "core/FileList.h"
 #include "core/Permissions.h"
@@ -68,6 +69,7 @@ private Q_SLOTS:
   // long command output
   void truncateLogKeepsErrorLines();
   void promptSaysWhereCommandsRun();
+  void memoryKeepsTheFileAsWritten();
 
   // smith --delete
   void deleteAsksFirst();
@@ -561,6 +563,43 @@ void TestUnits::promptSaysWhereCommandsRun() {
   QVERIFY_NO_MATCH(prompt, "commit tool");
   extras.commits = true;
   QVERIFY_MATCH(buildSystemPrompt("/p", extras), "- Git: commit with the commit tool when the user asks you to");
+  QVERIFY_NO_MATCH(prompt, "remember");
+  extras.memory = true;
+  QVERIFY_MATCH(buildSystemPrompt("/p", extras), "- When the user asks you to remember something for later sessions, save it with remember");
+}
+
+void TestUnits::memoryKeepsTheFileAsWritten() {
+  TempDir config(QDir::tempPath(), "smith-memory-");
+  EnvGuard env("XDG_CONFIG_HOME", config.path());
+  Memory memory("/home/me/git/shop");
+  QVERIFY_MATCH(memory.file(), "/smith/memory/shop-[0-9a-f]{8}\\.md$");
+  QVERIFY(Memory("/home/me/other/shop").file() != memory.file());
+  QCOMPARE(memory.entries(), QStringList());
+  QCOMPARE(Memory::promptSection({}), QString());
+
+  QVERIFY(memory.add("- Use pnpm.\x1b[31m"));
+  QCOMPARE(memory.entries(), QStringList({"Use pnpm. [31m"}));
+  QVERIFY_MATCH(read(memory.file()), "^# Smith's memory for /home/me/git/shop\n\n[\\s\\S]*\n\n- Use pnpm\\. \\[31m\n$");
+  QCOMPARE(QFileInfo(memory.file()).permissions() & (QFileDevice::ReadGroup | QFileDevice::ReadOther), QFileDevice::Permissions());
+
+  // What the user wrote by hand stays; only lines starting with "- " are entries.
+  write(memory.file(), "Notes of mine.\n  - not an entry\n- Ship on Fridays.\n-\n");
+  QVERIFY(memory.add("Ask before deploying."));
+  QVERIFY(!memory.add("Ask   before deploying."));
+  QCOMPARE(memory.entries(), QStringList({"Ship on Fridays.", "Ask before deploying."}));
+  QCOMPARE(memory.remove(0), QString("Ship on Fridays."));
+  QCOMPARE(read(memory.file()), QString("Notes of mine.\n  - not an entry\n-\n- Ask before deploying.\n"));
+
+  QVERIFY_THROWS_MATCH(memory.add(" \n "), "^Say what to remember\\.$");
+  QVERIFY_THROWS_MATCH(memory.add(QString(Memory::MaxEntry + 1, 'x')), "an entry can have at most 500");
+  for (int i = 0; memory.entries().join('\n').size() + Memory::MaxEntry <= Memory::MaxTotal; i++) {
+    memory.add(QString("%1 ").arg(i) + QString(Memory::MaxEntry - 4, 'y'));
+  }
+  QVERIFY_THROWS_MATCH(memory.add(QString(Memory::MaxEntry, 'z')), "^Memory is full");
+  // Already there: no room needed.
+  QVERIFY(!memory.add("Ask before deploying."));
+  QVERIFY_THROWS_MATCH(memory.find("yyy"), "^Several entries contain \"yyy\"");
+  QCOMPARE(memory.find("ASK BEFORE"), 0);
 }
 
 void TestUnits::deleteAsksFirst() {

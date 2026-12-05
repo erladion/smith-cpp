@@ -25,6 +25,8 @@ struct PromptExtras {
   bool workers = false;
   // The agent has the commit tool.
   bool commits = false;
+  // The agent has the remember and forget tools.
+  bool memory = false;
 };
 
 QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras = {});

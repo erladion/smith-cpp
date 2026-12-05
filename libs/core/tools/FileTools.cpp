@@ -1,6 +1,7 @@
 #include "core/tools/Tools.h"
 #include "compat/Utf8.h"
 
+#include "core/EditMatch.h"
 #include "core/Errors.h"
 #include "core/Images.h"
 #include "core/Json.h"
@@ -18,6 +19,8 @@ constexpr int MAX_OUTPUT_CHARS = 20000;
 constexpr int DEFAULT_LINE_LIMIT = 500;
 constexpr int MAX_LINE_CHARS = 1000;
 constexpr int MAX_EDITS = 50;
+// Of the lines closest to an old_string that wasn't found, how many the error shows.
+constexpr int MAX_CLOSEST_LINES = 30;
 
 // Reads and writes happen inside the sandbox when it's active, so the file
 // tools can reach exactly what shell commands can. The path checks come
@@ -89,6 +92,19 @@ QByteArray encode(const QString& text, Encoding encoding) {
   return text.toUtf8();
 }
 
+// Whether every line ends with \r\n (Windows style). Such a file is read
+// and edited as plain \n lines, and written back with \r\n.
+bool crlfLines(const QString& text) {
+  const qsizetype breaks = text.count('\n');
+  return breaks > 0 && text.count("\r\n") == breaks;
+}
+
+QString plainLines(const QString& text) {
+  return crlfLines(text) ? QString(text).replace("\r\n", "\n") : text;
+}
+
+const QString CRLF_NOTE = "[Its lines end with \\r\\n. edit_file and write_file keep that: write plain line breaks.]";
+
 // Changes to files are made one at a time, from reading the file to writing
 // it back. Sub-agents can edit the same file at once, and a write that started
 // from the file as it was would drop the other's change.
@@ -104,6 +120,8 @@ struct WritePlan {
   QByteArray content;
   bool created = false;
   Diff diff;
+  // Plain line breaks were written as the \r\n the file had.
+  bool crlf = false;
 };
 
 // Works out a write without doing it, so the approval prompt can show the diff.
@@ -113,9 +131,11 @@ WritePlan planWrite(const QJsonObject& input, const ToolContext& ctx) {
   const std::optional<QByteArray> before = readIfExists(file, ctx);
   const QString content = input.value("content").toString();
   const FileText old = before ? decode(*before) : FileText{};
+  const bool crlf = crlfLines(old.text) && !content.contains("\r\n");
+  const QString written = crlf ? QString(content).replace("\n", "\r\n") : content;
   // A file keeps the encoding it has, where the new text can be written in it.
-  const Encoding encoding = old.encoding == Encoding::Bytes && beyondBytes(content) ? Encoding::Utf8 : old.encoding;
-  return WritePlan{file, encode(content, encoding), !before.has_value(), diffLines(old.text, content)};
+  const Encoding encoding = old.encoding == Encoding::Bytes && beyondBytes(written) ? Encoding::Utf8 : old.encoding;
+  return WritePlan{file, encode(written, encoding), !before.has_value(), diffLines(plainLines(old.text), plainLines(written)), crlf};
 }
 
 struct Replacement {
@@ -139,7 +159,31 @@ struct EditPlan {
   QByteArray content;
   int replaced = 0;
   Diff diff;
+  // For the model: edits that matched only with whitespace ignored.
+  QStringList notes;
 };
+
+QString lineRange(int first, int last) {
+  return first == last ? QString("line %1").arg(first) : QString("lines %1-%2").arg(first).arg(last);
+}
+
+// old_string isn't in `text`: says so, with the lines that come closest, so the model can copy them without reading the file again.
+SmithError notFound(const QString& start, const QString& text, const QString& oldString) {
+  const std::optional<QPair<int, int>> close = closestLines(text, oldString);
+  if (!close) {
+    return SmithError(start + " Read the file and copy the text exactly.");
+  }
+  const QStringList lines = text.split('\n');
+  QStringList shown;
+  for (int line = close->first; line <= std::min(close->second, close->first + MAX_CLOSEST_LINES - 1); line++) {
+    shown << QString("%1\t%2").arg(line).arg(lines[line - 1]);
+  }
+  if (close->second - close->first + 1 > MAX_CLOSEST_LINES) {
+    shown << "…";
+  }
+  return SmithError(QString("%1 The closest is %2:\n%3\nCopy old_string from there exactly (without the line numbers), or read the file again.")
+                        .arg(start, lineRange(close->first, close->second), shown.join('\n')));
+}
 
 // Works out an edit without doing it: every replacement applies, in order, or
 // none does. Throws with a message for the model if one can't.
@@ -153,40 +197,81 @@ EditPlan planEdit(const QJsonObject& input, const ToolContext& ctx) {
     throw SmithError(QString("%1 looks like a binary file; edit_file only changes text.").arg(path));
   }
   const FileText read = decode(bytes);
-  QString updated = read.text;
+  const bool crlf = crlfLines(read.text);
+  const QString original = plainLines(read.text);
+  QString updated = original;
+  QStringList notes;
   int replaced = 0;
   for (int i = 0; i < edits.size(); i++) {
-    const Replacement& edit = edits[i];
+    Replacement edit = edits[i];
+    if (crlf) {
+      edit.oldString.replace("\r\n", "\n");
+      edit.newString.replace("\r\n", "\n");
+    }
     // Which one, when there are several.
     const QString which = edits.size() > 1 ? QString("Edit %1 of %2: ").arg(i + 1).arg(edits.size()) : QString();
     const QString after = edits.size() > 1 && i > 0 ? QString(" (after the edits before it)") : QString();
     if (edit.oldString == edit.newString) {
       throw SmithError(which + "old_string and new_string are identical; nothing to change.");
     }
-    const int count = updated.count(edit.oldString);
+    auto checkBytes = [&](const QString& newString) {
+      if (read.encoding != Encoding::Bytes) {
+        return;
+      }
+      if (const std::optional<QChar> stray = beyondBytes(newString)) {
+        throw SmithError(which + QString("%1 isn't UTF-8, so its bytes are kept one character each, and new_string has a character that can't be "
+                                         "written that way: '%2'. Use only characters the file already has, or change it with a command.")
+                                     .arg(path, QString(*stray)));
+      }
+    };
+    const int count = int(updated.count(edit.oldString));
+    if (count == 0 && edit.all) {
+      throw notFound(which + QString("old_string was not found in %1%2.").arg(path, after), updated, edit.oldString);
+    }
     if (count == 0) {
-      throw SmithError(which + QString("old_string was not found in %1%2. Read the file and copy the text exactly.").arg(path, after));
+      // Models often get whitespace slightly wrong: one place that matches with it ignored will do.
+      const QList<LooseMatch> loose = looseMatches(updated, edit.oldString);
+      if (loose.isEmpty()) {
+        throw notFound(which + QString("old_string was not found in %1%2, not even with whitespace ignored.").arg(path, after), updated,
+                       edit.oldString);
+      }
+      if (loose.size() > 1) {
+        QStringList places;
+        for (const LooseMatch& match : loose.mid(0, 5)) {
+          places << lineRange(match.firstLine, match.lastLine);
+        }
+        throw SmithError(which + QString("old_string isn't in %1%2 exactly, and with whitespace ignored it matches %3 places (%4%5). Include "
+                                         "more of the lines around it, copied exactly.")
+                                     .arg(path, after)
+                                     .arg(loose.size())
+                                     .arg(places.join(", "), loose.size() > 5 ? ", …" : ""));
+      }
+      const LooseMatch& match = loose.first();
+      const QString matched = updated.mid(match.start, match.length);
+      const QString replacement = match.indentation ? reindent(edit.newString, edit.oldString, matched) : edit.newString;
+      checkBytes(replacement);
+      updated = updated.left(match.start) + replacement + updated.mid(match.start + match.length);
+      notes << which + QString("old_string matched %1 only with %2.")
+                           .arg(lineRange(match.firstLine, match.lastLine),
+                                match.indentation ? "indentation ignored, so new_string was indented to fit" : "whitespace at line ends ignored");
+      replaced++;
+      continue;
     }
     if (count > 1 && !edit.all) {
       throw SmithError(which + QString("old_string occurs %1 times in %2%3. Include more surrounding text to make it unique, or set replace_all.")
                                    .arg(QString::number(count), path, after));
     }
-    if (read.encoding == Encoding::Bytes) {
-      if (const std::optional<QChar> stray = beyondBytes(edit.newString)) {
-        throw SmithError(which + QString("%1 isn't UTF-8, so its bytes are kept one character each, and new_string has a character that can't be "
-                                         "written that way: '%2'. Use only characters the file already has, or change it with a command.")
-                                     .arg(path, QString(*stray)));
-      }
-    }
+    checkBytes(edit.newString);
     if (edit.all) {
       updated.replace(edit.oldString, edit.newString);
     } else {
-      const int at = updated.indexOf(edit.oldString);
+      const qsizetype at = updated.indexOf(edit.oldString);
       updated = updated.left(at) + edit.newString + updated.mid(at + edit.oldString.size());
     }
     replaced += edit.all ? count : 1;
   }
-  return EditPlan{file, encode(updated, read.encoding), replaced, diffLines(read.text, updated)};
+  const QString written = crlf ? QString(updated).replace("\n", "\r\n") : updated;
+  return EditPlan{file, encode(written, read.encoding), replaced, diffLines(original, updated), notes};
 }
 
 // An image read_file opened: shown to the model, where it can see images.
@@ -253,7 +338,7 @@ ToolDef readFileTool() {
       return ToolResult::error(QString("%1 looks like a binary file.").arg(path));
     }
     const FileText read = decode(bytes);
-    const QString& text = read.text;
+    const QString text = plainLines(read.text);
     QStringList lines = text.split('\n');
     if (!lines.isEmpty() && lines.last().isEmpty()) {
       lines.removeLast();
@@ -275,6 +360,9 @@ ToolDef readFileTool() {
     QString footer = end < lines.size() ? QString("\n\n[Showing lines %1-%2 of %3]").arg(offset).arg(end).arg(lines.size()) : QString();
     if (read.encoding == Encoding::Bytes) {
       footer += "\n\n" + NOT_UTF8;
+    }
+    if (crlfLines(read.text)) {
+      footer += "\n\n" + CRLF_NOTE;
     }
     return ToolResult{truncateText(body.join('\n'), MAX_OUTPUT_CHARS) + footer};
   };
@@ -308,7 +396,9 @@ ToolDef writeFileTool() {
     }
     const DiffStats stats = diffStats(plan.diff);
     const QString verb = plan.created ? "Created" : "Wrote";
-    return ToolResult{QString("%1 %2 (+%3 -%4 lines).").arg(verb, input.value("path").toString(), QString::number(stats.added), QString::number(stats.removed)), false, plan.diff};
+    const QString endings = plan.crlf ? QString(", keeping its \\r\\n line endings") : QString();
+    return ToolResult{QString("%1 %2 (+%3 -%4 lines%5).").arg(verb, input.value("path").toString(), QString::number(stats.added), QString::number(stats.removed), endings),
+                      false, plan.diff};
   };
   return tool;
 }
@@ -362,8 +452,179 @@ ToolDef editFileTool() {
     }
     const DiffStats stats = diffStats(plan.diff);
     const QString times = plan.replaced == 1 ? QString("1 occurrence") : QString("%1 occurrences").arg(plan.replaced);
-    return ToolResult{QString("Replaced %1 in %2 (+%3 -%4 lines).").arg(times, input.value("path").toString(), QString::number(stats.added), QString::number(stats.removed)),
-                      false, plan.diff};
+    const QString done = QString("Replaced %1 in %2 (+%3 -%4 lines).").arg(times, input.value("path").toString(), QString::number(stats.added), QString::number(stats.removed));
+    return ToolResult{QStringList{done, plan.notes.join('\n')}.join('\n').trimmed(), false, plan.diff};
+  };
+  return tool;
+}
+
+namespace {
+
+// More than this many paths: a summary names the first few.
+constexpr int SUMMARY_PATHS = 3;
+
+QString nameList(const QStringList& names) {
+  return names.size() > SUMMARY_PATHS + 1 ? QString("%1 and %2 more").arg(names.mid(0, SUMMARY_PATHS).join(", ")).arg(names.size() - SUMMARY_PATHS)
+                                          : names.join(", ");
+}
+
+// A file delete_file or move_file would take away, checked: inside the project
+// (or the sandbox's /tmp), a file and not a folder or link, and there.
+struct Existing {
+  QString path;
+  QString file;
+  QByteArray content;
+};
+
+Existing existingFile(const QString& path, const ToolContext& ctx, const QString& folderAdvice) {
+  const QString file = resolveForWrite(ctx.cwd, path, ctx.sandbox);
+  assertWritable(ctx.cwd, file);
+  if (QFileInfo(file).isSymLink()) {
+    throw SmithError(QString("%1 is a symbolic link: change it with a command (rm, mv).").arg(path));
+  }
+  try {
+    return Existing{path, file, readThrough(file, ctx)};
+  } catch (const SmithError& error) {
+    if (error.code() == "ENOENT") {
+      throw SmithError(QString("%1 doesn't exist.").arg(path), "ENOENT");
+    }
+    if (error.code() == "EISDIR") {
+      throw SmithError(QString("%1 is a folder: %2").arg(path, folderAdvice), "EISDIR");
+    }
+    throw;
+  }
+}
+
+QList<Existing> planDelete(const QJsonObject& input, const ToolContext& ctx) {
+  QList<Existing> files;
+  QStringList seen;
+  for (const QJsonValue& value : input.value("paths").toArray()) {
+    const Existing file = existingFile(value.toString(), ctx,
+                                       "delete_file deletes files. Delete the files in it (glob lists them), or the folder with rm -r in bash, "
+                                       "which /undo can't put back.");
+    if (!seen.contains(file.file)) {
+      seen << file.file;
+      files << file;
+    }
+  }
+  if (files.isEmpty()) {
+    throw SmithError("Name the files to delete.");
+  }
+  return files;
+}
+
+struct MovePlan {
+  Existing from;
+  QString to;
+};
+
+MovePlan planMove(const QJsonObject& input, const ToolContext& ctx) {
+  const QString toPath = input.value("to").toString();
+  const QString to = resolveForWrite(ctx.cwd, toPath, ctx.sandbox);
+  assertWritable(ctx.cwd, to);
+  const Existing from = existingFile(input.value("from").toString(), ctx,
+                                     "move_file moves files. Move the files in it one by one, or the folder with mv in bash, which /undo "
+                                     "can't put back.");
+  if (from.file == to) {
+    throw SmithError("from and to are the same file.");
+  }
+  if (QFileInfo::exists(to) || QFileInfo(to).isSymLink()) {
+    throw SmithError(QString("%1 already exists: delete it first, or pick another name.").arg(toPath), "EEXIST");
+  }
+  return MovePlan{from, to};
+}
+
+} // namespace
+
+ToolDef deleteFileTool() {
+  ToolDef tool;
+  tool.name = "delete_file";
+  tool.description = "Delete files. Use this rather than rm: the user can undo it. Files only, not folders.";
+  tool.schema = Schema::object({{"paths", Schema::array(Schema::string({}, 1), "The files to delete, relative to the working directory", 100)}}, {"paths"});
+  tool.tracked = true;
+  tool.summarize = [](const QJsonObject& input) {
+    QStringList paths;
+    for (const QJsonValue& value : input.value("paths").toArray()) {
+      paths << value.toString();
+    }
+    return nameList(paths);
+  };
+  tool.touches = [](const QJsonObject& input) {
+    QStringList paths;
+    for (const QJsonValue& value : input.value("paths").toArray()) {
+      paths << value.toString();
+    }
+    return paths;
+  };
+  tool.check = [](const QJsonObject& input, const ToolContext& ctx) {
+    const QList<Existing> files = planDelete(input, ctx);
+    QStringList lines{QString("Deletes %1; /undo can put %2 back:").arg(plural(int(files.size()), "file"), files.size() == 1 ? "it" : "them")};
+    for (const Existing& file : files) {
+      const bool binary = file.content.contains('\0');
+      const QString size = binary || file.content.isEmpty()
+                               ? sizeText(file.content.size())
+                               : plural(int(file.content.count('\n') + (file.content.endsWith('\n') ? 0 : 1)), "line");
+      lines << QString("  %1 (%2)").arg(file.path, size);
+    }
+    return ToolCheck{lines.join('\n'), {}};
+  };
+  tool.run = [](const QJsonObject& input, const ToolContext& ctx) {
+    QMutexLocker lock(&fileChanges());
+    const QList<Existing> files = planDelete(input, ctx);
+    QStringList deleted;
+    for (const Existing& file : files) {
+      if (ctx.beforeWrite) {
+        ctx.beforeWrite(file.file);
+      }
+      try {
+        ctx.sandboxOrNone()->removeFile(file.file, ctx.cwd);
+      } catch (const SmithError& error) {
+        const QString done = deleted.isEmpty() ? QString() : QString("Deleted %1, then: ").arg(deleted.join(", "));
+        return ToolResult::error(done + error.message());
+      }
+      if (ctx.afterRemove) {
+        ctx.afterRemove(file.file);
+      }
+      deleted << file.path;
+    }
+    return ToolResult{QString("Deleted %1.").arg(deleted.join(", "))};
+  };
+  return tool;
+}
+
+ToolDef moveFileTool() {
+  ToolDef tool;
+  tool.name = "move_file";
+  tool.description = "Move or rename a file, creating the folder it goes to. Use this rather than mv: the user can undo it. It never replaces "
+                     "a file that's there already. Files only, not folders.";
+  tool.schema = Schema::object(
+      {
+          {"from", Schema::string("The file, relative to the working directory", 1)},
+          {"to", Schema::string("Its new path, relative to the working directory", 1)},
+      },
+      {"from", "to"});
+  tool.tracked = true;
+  tool.summarize = [](const QJsonObject& input) { return QString("%1 → %2").arg(input.value("from").toString(), input.value("to").toString()); };
+  tool.touches = [](const QJsonObject& input) { return QStringList{input.value("from").toString(), input.value("to").toString()}; };
+  tool.check = [](const QJsonObject& input, const ToolContext& ctx) {
+    planMove(input, ctx);
+    return ToolCheck{};
+  };
+  tool.run = [](const QJsonObject& input, const ToolContext& ctx) {
+    QMutexLocker lock(&fileChanges());
+    const MovePlan plan = planMove(input, ctx);
+    if (ctx.beforeWrite) {
+      ctx.beforeWrite(plan.from.file);
+      ctx.beforeWrite(plan.to);
+    }
+    ctx.sandboxOrNone()->moveFile(plan.from.file, plan.to, ctx.cwd);
+    if (ctx.afterRemove) {
+      ctx.afterRemove(plan.from.file);
+    }
+    if (ctx.afterWrite) {
+      ctx.afterWrite(plan.to, plan.from.content);
+    }
+    return ToolResult{QString("Moved %1 to %2.").arg(plan.from.path, input.value("to").toString())};
   };
   return tool;
 }

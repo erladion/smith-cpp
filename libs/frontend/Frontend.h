@@ -50,6 +50,8 @@ struct ProjectView {
   QStringList warnings;
   // The branch, when the folder is a task worktree (or any linked worktree).
   QString worktreeBranch;
+  // The project's memory; unset when the config turns memory off.
+  std::optional<Memory> memory;
 };
 
 struct OpenedSession {

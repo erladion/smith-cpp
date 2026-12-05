@@ -503,6 +503,12 @@ void Controller::runCommand(const QString& text) {
     review(arg);
   } else if (command == "/commit") {
     commit(arg);
+  } else if (command == "/remember") {
+    remember(arg);
+  } else if (command == "/memory") {
+    showMemory();
+  } else if (command == "/forget") {
+    forget(arg);
   } else if (command == "/redpill") {
     // Not listed in /help.
     Q_EMIT redPill();
@@ -729,6 +735,78 @@ void Controller::commit(const QString& arg) {
       Q_EMIT inputRestored(QString("/commit %1 -- %2").arg(suggested, quoted.join(' ')));
     };
   });
+}
+
+// ---- memory ----
+
+namespace {
+
+const QString MEMORY_OFF = "Memory is off: the config file (%1) has \"memory\": false.";
+
+} // namespace
+
+void Controller::remember(const QString& text) {
+  if (!m_project.memory) {
+    notice(NoticeLevel::Error, MEMORY_OFF.arg(tildify(m_options.configFile)));
+    return;
+  }
+  if (text.trimmed().isEmpty()) {
+    showMemory();
+    return;
+  }
+  try {
+    Memory memory = *m_project.memory;
+    const QString entry = memory.prepare(text);
+    if (!memory.add(text)) {
+      notice(NoticeLevel::Info, "That's in memory already.");
+      return;
+    }
+    notice(NoticeLevel::Info, QString("Remembered for %1: %2\nSessions started from now on (/new too) begin with it; this one doesn't know it yet.")
+                                  .arg(tildify(memory.root()), entry));
+  } catch (const std::exception& error) {
+    notice(NoticeLevel::Error, errorMessage(error));
+  }
+}
+
+void Controller::showMemory() {
+  if (!m_project.memory) {
+    notice(NoticeLevel::Info, MEMORY_OFF.arg(tildify(m_options.configFile)));
+    return;
+  }
+  const Memory& memory = *m_project.memory;
+  const QStringList entries = memory.entries();
+  if (entries.isEmpty()) {
+    notice(NoticeLevel::Info, QString("Nothing is remembered for %1 yet. /remember <text> saves something, or ask the model to remember it.")
+                                  .arg(tildify(memory.root())));
+    return;
+  }
+  QStringList lines{QString("Remembered for %1 (in %2):").arg(tildify(memory.root()), tildify(memory.file()))};
+  for (int i = 0; i < entries.size(); i++) {
+    lines << QString("  %1. %2").arg(i + 1).arg(entries[i]);
+  }
+  lines << "/forget <number> removes one. Each session starts with these, so they take up context on every request.";
+  notice(NoticeLevel::Info, lines.join('\n'));
+}
+
+void Controller::forget(const QString& which) {
+  if (!m_project.memory) {
+    notice(NoticeLevel::Error, MEMORY_OFF.arg(tildify(m_options.configFile)));
+    return;
+  }
+  const QString wanted = which.trimmed();
+  if (wanted.isEmpty()) {
+    notice(NoticeLevel::Error, "Say what to forget: /forget <number> (/memory numbers them), or a part of the entry's text.");
+    return;
+  }
+  try {
+    Memory memory = *m_project.memory;
+    bool isNumber = false;
+    const int number = wanted.toInt(&isNumber);
+    const QString entry = memory.remove(isNumber ? number - 1 : memory.find(wanted));
+    notice(NoticeLevel::Info, "Forgot: " + entry);
+  } catch (const std::exception& error) {
+    notice(NoticeLevel::Error, errorMessage(error));
+  }
 }
 
 void Controller::stopJob(const QString& id) {

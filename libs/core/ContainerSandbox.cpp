@@ -167,6 +167,30 @@ void ContainerSandbox::writeBytes(const QString& file, const QByteArray& content
   }
 }
 
+void ContainerSandbox::removeFile(const QString& file, const QString& project) {
+  if (isWithin(project, file)) {
+    Sandbox::none()->removeFile(file, project);
+    return;
+  }
+  SpawnSpec spec{m_settings.runtime, {"exec", container(project), "rm", "--", file}, hostEnv(), {}, {}};
+  const ProcessResult result = runProcess(spec);
+  if (!result.started || result.exitCode != 0) {
+    throw fileError(result.started ? utf8(result.err) : result.startError, file, "delete");
+  }
+}
+
+void ContainerSandbox::moveFile(const QString& from, const QString& to, const QString& project) {
+  if (isWithin(project, from) && isWithin(project, to)) {
+    Sandbox::none()->moveFile(from, to, project);
+    return;
+  }
+  SpawnSpec spec{m_settings.runtime, {"exec", container(project), "bash", "-c", MOVE_SCRIPT, "bash", from, to}, hostEnv(), {}, {}};
+  const ProcessResult result = runProcess(spec);
+  if (!result.started || result.exitCode != 0) {
+    throw fileError(result.started ? utf8(result.err) : result.startError, from, "move");
+  }
+}
+
 QStringList ContainerSandbox::envArgs() const {
   static const QRegularExpression nothing("^$");
   const QProcessEnvironment env = sandboxEnv(network() ? PROXY_VARS : nothing, m_extraEnv);

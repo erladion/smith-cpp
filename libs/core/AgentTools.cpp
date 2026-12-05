@@ -105,6 +105,8 @@ ToolResult Agent::runSubagent(const TaskInput& input, const CancelPtr& cancel) {
   child.protectRunLater = input.write && m_options.protectRunLater;
   child.reportRunLater = false;
   child.systemPrompt = input.write ? m_options.workerPrompt : m_options.subagentPrompt;
+  // Memory is read for it as its conversation starts.
+  child.memory = m_options.memory;
   if (input.write) {
     // What it changes is part of this turn: undone with it, and reported with it.
     QMutexLocker lock(&m_mutex);
@@ -317,7 +319,10 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
 }
 
 bool Agent::changes(const ToolDef& tool, const QJsonObject& args) {
-  // A sub-agent sent to work would change things; one sent to look wouldn't.
+  // A sub-agent sent to work would change things; one sent to look wouldn't. Memory isn't part of the project.
+  if (tool.name == REMEMBER_TOOL || tool.name == FORGET_TOOL) {
+    return false;
+  }
   return !tool.readOnly || (tool.name == "task" && args.value("can_write").toBool(false));
 }
 
@@ -393,8 +398,8 @@ ToolContext Agent::toolContext(const ToolDef& tool, const CancelPtr& cancel) {
       checkpoint = m_turns.last().checkpoint;
     }
   }
-  // Tools that change things without reporting what (bash) can't be undone. A commit changes no files.
-  if (checkpoint && !tool.readOnly && !tool.preview && tool.name != COMMIT_TOOL) {
+  // Tools that change things without reporting what (bash) can't be undone.
+  if (checkpoint && !tool.readOnly && !tool.preview && !tool.tracked) {
     checkpoint->addUntracked(tool.name);
   }
   ToolContext ctx;
@@ -409,6 +414,11 @@ ToolContext Agent::toolContext(const ToolDef& tool, const CancelPtr& cancel) {
   ctx.beforeWrite = [this, checkpoint](const QString& file) {
     if (checkpoint && isWithin(m_options.cwd, file)) {
       checkpoint->beforeWrite(file);
+    }
+  };
+  ctx.afterRemove = [this, checkpoint](const QString& file) {
+    if (checkpoint && isWithin(m_options.cwd, file)) {
+      checkpoint->afterRemove(file);
     }
   };
   ctx.afterWrite = [this, checkpoint](const QString& file, const QByteArray& content) {

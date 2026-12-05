@@ -4,6 +4,7 @@
 #include "core/Config.h"
 #include "core/Events.h"
 #include "core/History.h"
+#include "core/Memory.h"
 #include "core/Permissions.h"
 #include "core/Server.h"
 #include "core/Tool.h"
@@ -112,6 +113,12 @@ struct AgentOptions {
   bool todos = true;
   // Gives the agent the commit tool; only in a git repository.
   bool commits = false;
+  // The project's memory: its entries end the system prompt, read again
+  // whenever a conversation starts (not mid-conversation, which would make
+  // the server process it all again). Sub-agents get them too.
+  std::optional<Memory> memory;
+  // Gives the agent the remember and forget tools, for `memory`.
+  bool memoryTools = false;
   // Starts in plan mode (see Agent::setPlanning).
   bool planning = false;
   // Always ask before the file tools change a file that runs outside the sandbox later, and report other changes after each turn.
@@ -216,6 +223,8 @@ private:
     std::shared_ptr<Checkpoint> checkpoint;
   };
 
+  // The system prompt, with what memory has now.
+  Message systemMessage() const;
   void emitEvent(const AgentEvent& event) const;
   void interruptible(const CancelPtr& cancel, const std::function<void()>& work);
   void loop(const CancelPtr& cancel);

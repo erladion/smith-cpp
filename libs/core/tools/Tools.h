@@ -16,6 +16,9 @@ inline const QString OUTSIDE = QStringLiteral("Reads outside the project folder.
 ToolDef readFileTool();
 ToolDef writeFileTool();
 ToolDef editFileTool();
+// Deleting and moving files, recorded so /undo can put them back.
+ToolDef deleteFileTool();
+ToolDef moveFileTool();
 ToolDef listFilesTool();
 ToolDef grepTool();
 ToolDef globTool();
@@ -87,5 +90,14 @@ struct CommitHooks {
 // lists them, and always asks about one the agent didn't change itself or
 // that already had changes of the user's.
 ToolDef commitTool(CommitHooks hooks);
+
+class Memory;
+
+inline const QString REMEMBER_TOOL = QStringLiteral("remember");
+inline const QString FORGET_TOOL = QStringLiteral("forget");
+
+// `remember` and `forget`, for the project's memory (Memory.h). The model is
+// told to use them only when the user asks; each call asks the user first.
+ToolList memoryTools(const Memory& memory);
 
 } // namespace Smith

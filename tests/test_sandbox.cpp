@@ -39,6 +39,7 @@ private Q_SLOTS:
   void fileToolsGoThroughSandbox();
   void fileToolsReadSessionTmp();
   void fileToolsWriteSessionTmp();
+  void deletesAndMovesGoThroughSandbox();
   void timedOutCommandIsKilledWithChildren();
 
   // the home folder in the bwrap sandbox
@@ -317,6 +318,37 @@ void TestSandbox::fileToolsWriteSessionTmp() {
   QVERIFY(!QFileInfo::exists(fake.outside.path() + "/x"));
   // Without a sandbox, /tmp is the machine's own.
   QVERIFY_THROWS_MATCH(run(writeFileTool(), {{"path", "/tmp/" + name}, {"content", "x"}}, context(fake.project())), "outside the working directory: [^\\n]*py$");
+}
+
+void TestSandbox::deletesAndMovesGoThroughSandbox() {
+  REQUIRE_BWRAP();
+  FakeHome fake;
+  const auto sandbox = bwrap();
+  const QString project = fake.project();
+  const ToolContext ctx = context(project, sandbox);
+  write(project + "/a.txt", "a\n");
+  write(project + "/b.txt", "b\n");
+
+  QCOMPARE(run(moveFileTool(), {{"from", "a.txt"}, {"to", "deep/er/a.txt"}}, ctx).content, QString("Moved a.txt to deep/er/a.txt."));
+  QCOMPARE(read(project + "/deep/er/a.txt"), QString("a\n"));
+  QVERIFY(!QFileInfo::exists(project + "/a.txt"));
+  QCOMPARE(run(deleteFileTool(), {{"paths", QJsonArray{"b.txt"}}}, ctx).content, QString("Deleted b.txt."));
+  QVERIFY(!QFileInfo::exists(project + "/b.txt"));
+  // The sandbox itself never moves over a file, nor deletes or moves what commands couldn't.
+  write(project + "/c.txt", "c\n");
+  QVERIFY_THROWS_MATCH(sandbox->moveFile(project + "/deep/er/a.txt", project + "/c.txt", project), "EEXIST");
+  QCOMPARE(read(project + "/deep/er/a.txt"), QString("a\n"));
+  QVERIFY_THROWS_MATCH(sandbox->removeFile(project + "/.git/config", project), "only allows writes inside the project");
+  QVERIFY_THROWS_MATCH(sandbox->moveFile(project + "/c.txt", "/usr/smith-test.txt", project), "only allows writes inside the project");
+  QVERIFY(QFileInfo::exists(project + "/.git/config"));
+
+  // In this run's /tmp, not the machine's.
+  const QString name = QString("smith-move-%1.txt").arg(QCoreApplication::applicationPid());
+  run(writeFileTool(), {{"path", "/tmp/" + name}, {"content", "x\n"}}, ctx);
+  run(moveFileTool(), {{"from", "/tmp/" + name}, {"to", "/tmp/moved-" + name}}, ctx);
+  QCOMPARE(sh(sandbox, project, "cat /tmp/moved-" + name).content, QString("x"));
+  run(deleteFileTool(), {{"paths", QJsonArray{"/tmp/moved-" + name}}}, ctx);
+  QVERIFY_MATCH(sh(sandbox, project, "ls /tmp/moved-" + name + " 2>&1").content, "^ls: cannot access '/tmp/moved-[^']*': No such file or directory");
 }
 
 void TestSandbox::timedOutCommandIsKilledWithChildren() {

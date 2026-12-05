@@ -37,6 +37,8 @@ public:
   SpawnSpec programSpec(const QString& file, const QStringList& args, const QString& project, const QString& chdir = {}) override;
   QByteArray readBytes(const QString& file, const QString& project) override;
   void writeBytes(const QString& file, const QByteArray& content, const QString& project) override;
+  void removeFile(const QString& file, const QString& project) override;
+  void moveFile(const QString& from, const QString& to, const QString& project) override;
   std::optional<SandboxPath> sandboxPath(const QString& path, const QString& project) override;
   QStringList promptNotes(const QString& project) const override;
   std::optional<QString> explainFailure(const QString& output, const QString& project) const override;

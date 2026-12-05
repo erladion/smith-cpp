@@ -50,6 +50,7 @@ private Q_SLOTS:
   void planModeRefusesChangesAndSaysSo();
   void usageIsReportedPerCall();
   void sessionChangesCompareWithBefore();
+  void deletesAndMovesCanBeUndone();
   void interruptStopsFurtherApprovals();
   void loadingConversationIsntRecorded();
   void resumedHistoryIsRepaired();
@@ -887,6 +888,43 @@ void TestAgent::sessionChangesCompareWithBefore() {
   write(project.file("a.txt"), "changed by the agent\n");
   h->agent->loadConversation({});
   QVERIFY(h->agent->sessionChanges().files.isEmpty());
+}
+
+void TestAgent::deletesAndMovesCanBeUndone() {
+  TempDir project(QDir::tempPath(), "smith-delete-move-");
+  write(project.file("old.txt"), "old\n");
+  write(project.file("name.txt"), "named\n");
+  m_pFake->setScript({
+      FakeServer::stream({FakeServer::callDelta(0, "d1", "delete_file", {{"paths", QJsonArray{"old.txt"}}}),
+                          FakeServer::callDelta(1, "m1", "move_file", {{"from", "name.txt"}, {"to", "src/renamed.txt"}})},
+                         "tool_calls"),
+      FakeServer::text("Tidied."),
+  });
+  auto h = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) { options.cwd = project.path(); });
+  h->agent->send("tidy up", makeCancel());
+  QVERIFY(!QFileInfo::exists(project.file("old.txt")));
+  QCOMPARE(read(project.file("src/renamed.txt")), QString("named\n"));
+
+  // Seen, unlike a command's changes.
+  const SessionChanges changes = h->agent->sessionChanges();
+  QVERIFY(changes.untracked.isEmpty());
+  QCOMPARE(changes.files.size(), 3);
+  const std::optional<UndoResult> undone = h->agent->undo();
+  QVERIFY(undone);
+  QVERIFY(undone->untracked.isEmpty());
+  QCOMPARE(undone->skipped, QStringList());
+  QCOMPARE(read(project.file("old.txt")), QString("old\n"));
+  QCOMPARE(read(project.file("name.txt")), QString("named\n"));
+  QVERIFY(!QFileInfo::exists(project.file("src/renamed.txt")));
+
+  // Plan mode refuses them, as it does other changes.
+  m_pFake->setScript({
+      FakeServer::stream(FakeServer::toolCallDeltas("delete_file", {{"paths", QJsonArray{"old.txt"}}}, "d2"), "tool_calls"),
+      FakeServer::text("Planned."),
+  });
+  h->agent->setPlanning(true);
+  h->agent->send("delete it", makeCancel());
+  QVERIFY(QFileInfo::exists(project.file("old.txt")));
 }
 
 void TestAgent::subagentCanBeSentToWork() {

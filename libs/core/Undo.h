@@ -27,6 +27,8 @@ public:
   // Call before writing `file`; remembers its content the first time.
   void beforeWrite(const QString& file);
   void afterWrite(const QString& file, const QByteArray& content);
+  // Call after deleting `file`, or moving it away.
+  void afterRemove(const QString& file);
   void addUntracked(const QString& tool);
 
   QMap<QString, FileChange> files() const;

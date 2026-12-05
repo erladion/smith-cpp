@@ -295,6 +295,7 @@ ProjectView Runtime::project() const {
   view.customTools = m_project.customTools;
   view.warnings = m_project.warnings;
   view.worktreeBranch = m_project.worktreeBranch;
+  view.memory = m_project.memory;
   return view;
 }
 
@@ -336,6 +337,14 @@ Runtime::Project Runtime::loadProject(const QString& cwd) const {
     }
     project.gitCommonDir = dirs->commonDir;
   }
+  if (m_config.memory) {
+    // A worktree shares the main checkout's memory; a folder in a repository, the repository's.
+    QString root = repo.isEmpty() ? cwd : repo;
+    if (!project.gitCommonDir.isEmpty() && QFileInfo(project.gitCommonDir).fileName() == ".git") {
+      root = QFileInfo(QDir::cleanPath(project.gitCommonDir)).path();
+    }
+    project.memory = Memory(root);
+  }
   return project;
 }
 
@@ -373,6 +382,8 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   extras.workers = m_config.subagents;
   // Not in a task worktree: its work is landed from the main checkout.
   extras.commits = m_config.commitTool && project.worktreeBranch.isEmpty() && !findRepoRoot(project.cwd).isEmpty();
+  // Changed only when the user asks, so not in runs nobody watches.
+  extras.memory = project.memory && hooks.ask;
   PromptExtras subagentExtras;
   subagentExtras.instructions = project.instructions;
   subagentExtras.skills = project.skills;
@@ -409,6 +420,8 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   };
   options.protectRunLater = m_config.protectRunLater;
   options.commits = extras.commits;
+  options.memory = project.memory;
+  options.memoryTools = extras.memory;
   if (m_pToolLog) {
     options.onToolRun = [log = m_pToolLog](const ToolRun& run) { log->write(run); };
   }

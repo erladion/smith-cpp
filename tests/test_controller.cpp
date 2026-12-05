@@ -33,6 +33,8 @@ private Q_SLOTS:
   void reviewsWithoutChangingAnything();
   void commitsOnlyTheAgentsFiles();
   void commitToolSaysWhatItCommits();
+  void remembersForNewSessions();
+  void modelRemembersWhenAsked();
 
 private:
   // What the controller reported, in order.
@@ -59,6 +61,7 @@ private:
   bool m_commits = false;
   QList<ApprovalRequest> m_approvals;
   bool m_allowAll = false;
+  std::optional<Memory> m_memory;
 };
 
 #ifndef Q_MOC_RUN
@@ -77,6 +80,7 @@ void TestController::init() {
   m_commits = false;
   m_approvals.clear();
   m_allowAll = false;
+  m_memory.reset();
   make();
 }
 
@@ -106,9 +110,12 @@ void TestController::make(const QString& folder) {
     }
     agent.ask = hooks.ask;
     agent.commits = m_commits;
+    agent.memory = m_memory;
+    agent.memoryTools = m_memory.has_value();
     return std::make_shared<Agent>(agent);
   };
   options.project.cwd = cwd;
+  options.project.memory = m_memory;
   options.server = server;
   options.sandbox = Sandbox::none();
   options.savePreferences = [](const PreferenceUpdate&) {};
@@ -432,6 +439,95 @@ void TestController::commitToolSaysWhatItCommits() {
   QCOMPARE(gitIn(repo, {"status", "--porcelain"}), QString());
   // Commits change no files: nothing for /undo to say it can't put back.
   QVERIFY(m_pController->agent()->sessionChanges().untracked.isEmpty());
+}
+
+
+void TestController::remembersForNewSessions() {
+  m_pController->submit("/remember tabs");
+  QVERIFY_MATCH(texts().last(), "^Memory is off");
+  m_memory = Memory(m_pDir->path(), m_pDir->file("memory/remembered.md"));
+  make();
+  m_pController->submit("/memory");
+  QVERIFY_MATCH(texts().last(), "^Nothing is remembered for .* yet");
+  m_pFake->setScript({FakeServer::text("Hi.")});
+  m_pController->submit("hello");
+  QTRY_VERIFY(idle());
+
+  m_pController->submit("/remember Indent with tabs,   not spaces.");
+  QVERIFY_MATCH(texts().last(), "^Remembered for .*: Indent with tabs, not spaces\\.\nSessions started from now on");
+  m_pController->submit("/remember Indent with tabs, not spaces.");
+  QCOMPARE(texts().last(), QString("That's in memory already."));
+  m_pController->submit("/remember Run the tests with ctest -j4.");
+  m_pController->submit("/memory");
+  QVERIFY_MATCH(texts().last(), "\n  1\\. Indent with tabs, not spaces\\.\n  2\\. Run the tests with ctest -j4\\.\n/forget <number>");
+  // This session's system prompt stays as it was; a new one has memory.
+  QCOMPARE(m_pController->agent()->messages().first().value("content").toString(), QString("test"));
+  m_pController->submit("/new");
+  QCOMPARE(m_pController->agent()->messages().first().value("content").toString(),
+           QString("test\n\n# Memory\n\nWhat the user asked to be remembered in earlier sessions in this project. Follow it as you would their "
+                   "instructions.\n\n- Indent with tabs, not spaces.\n- Run the tests with ctest -j4."));
+
+  m_pController->submit("/forget 3");
+  QCOMPARE(texts().last(), QString("There's no entry 3: memory has 2."));
+  m_pController->submit("/forget nothing like it");
+  QCOMPARE(texts().last(), QString("No entry in memory contains \"nothing like it\"."));
+  m_pController->submit("/forget ctest");
+  QCOMPARE(texts().last(), QString("Forgot: Run the tests with ctest -j4."));
+  m_pController->submit("/forget 1");
+  QCOMPARE(texts().last(), QString("Forgot: Indent with tabs, not spaces."));
+  QCOMPARE(m_memory->entries(), QStringList());
+  m_pController->submit("/forget 1");
+  QCOMPARE(texts().last(), QString("Nothing is remembered here."));
+}
+
+void TestController::modelRemembersWhenAsked() {
+  m_memory = Memory(m_pDir->path(), m_pDir->file("memory/model.md"));
+  m_memory->add("Use pnpm, not npm.");
+  m_memory->add("Run the linter before committing.");
+  m_allowAll = true;
+  make();
+  auto call = [](const QString& id, const QString& name, const QJsonObject& args) {
+    return FakeServer::stream(FakeServer::toolCallDeltas(name, args, id), "tool_calls");
+  };
+  m_pFake->setScript({
+      call("c1", "remember", {{"text", "The API runs on port 8081."}}),
+      call("c2", "forget", {{"entry", "n"}}),
+      call("c3", "forget", {{"entry", "pnpm"}}),
+      call("c4", "remember", {{"text", QString(Memory::MaxEntry + 1, 'x')}}),
+      FakeServer::text("Done."),
+  });
+  // Memory isn't the project: plan mode doesn't stop it.
+  m_pController->submit("/plan on");
+  m_pController->submit("Remember the port; and we use npm now.");
+  QTRY_VERIFY_WITH_TIMEOUT(m_pFake->requests().size() == 5 && idle(), 20000);
+
+  QCOMPARE(m_memory->entries(), QStringList({"Run the linter before committing.", "The API runs on port 8081."}));
+  // Asked about each call that would work; the others failed without asking.
+  QCOMPARE(m_approvals.size(), 2);
+  QCOMPARE(m_approvals[0].tool, QString("remember"));
+  QCOMPARE(m_approvals[0].summary, QString("The API runs on port 8081."));
+  QVERIFY_MATCH(m_approvals[0].note, "^Every later session in .* starts with this\\.$");
+  QCOMPARE(m_approvals[1].note, QString("Forgets: Use pnpm, not npm."));
+  const QJsonArray messages = m_pFake->requests().last().value("messages").toArray();
+  QStringList results;
+  for (const QJsonValue& message : messages) {
+    if (message.toObject().value("role").toString() == "tool") {
+      results << message.toObject().value("content").toString();
+    }
+  }
+  QCOMPARE(results.size(), 4);
+  QCOMPARE(results[0], QString("Remembered: later sessions here start with it."));
+  QVERIFY_MATCH(results[1], "^Error: Several entries contain \"n\": \"Use pnpm, not npm\\.\", \"Run the linter before committing\\.\", \"The API "
+                            "runs on port 8081\\.\"\\. Give more of the one to forget\\.$");
+  QCOMPARE(results[2], QString("Forgotten: Use pnpm, not npm."));
+  QVERIFY_MATCH(results[3], "an entry can have at most 500");
+  // The session started with what was remembered then, and the tools are offered.
+  QVERIFY_MATCH(messages.first().toObject().value("content").toString(), "\n- Use pnpm, not npm\\.\n- Run the linter before committing\\.$");
+  QStringList tools;
+  for (const QJsonValue& tool : m_pFake->requests().last().value("tools").toArray()) {
+    tools << tool.toObject().value("function").toObject().value("name").toString();
+  }
+  QVERIFY(tools.contains("remember") && tools.contains("forget"));
 }
 
 void TestController::renamesOtherSessions() {

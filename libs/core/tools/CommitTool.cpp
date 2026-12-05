@@ -63,6 +63,8 @@ QString counts(const FileChange& file) {
 ToolDef commitTool(CommitHooks hooks) {
   ToolDef tool;
   tool.name = COMMIT_TOOL;
+  // It changes no files.
+  tool.tracked = true;
   tool.description =
       "Commit files to git: exactly the files you list, as they are now. Everything else stays uncommitted, the user's own changes "
       "included, so list the files you changed for this piece of work (new and deleted ones too) and no others. Commit when the user asks you "

@@ -141,6 +141,10 @@ public:
   // else. Without a message, the model suggests one, and it goes in the
   // input box with the files, to edit.
   void commit(const QString& arg = {});
+  // /remember <text>, /memory and /forget <number or text>: the project's memory.
+  void remember(const QString& text);
+  void showMemory();
+  void forget(const QString& which);
   void stopJob(const QString& id);
 
   // ---- what the agent talks to ----

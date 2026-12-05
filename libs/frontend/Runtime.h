@@ -101,6 +101,8 @@ private:
     QString worktreeRoot;
     QString worktreeBranch;
     QString gitCommonDir;
+    // Unset when the config turns memory off.
+    std::optional<Memory> memory;
   };
 
   Runtime() = default;

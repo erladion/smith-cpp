@@ -28,6 +28,13 @@ void Checkpoint::afterWrite(const QString& file, const QByteArray& content) {
   }
 }
 
+void Checkpoint::afterRemove(const QString& file) {
+  QMutexLocker lock(&m_mutex);
+  if (m_files.contains(file)) {
+    m_files[file].after = std::nullopt;
+  }
+}
+
 void Checkpoint::addUntracked(const QString& tool) {
   QMutexLocker lock(&m_mutex);
   if (!m_untracked.contains(tool)) {

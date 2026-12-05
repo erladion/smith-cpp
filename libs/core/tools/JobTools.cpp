@@ -89,7 +89,7 @@ ToolList jobTools(const std::shared_ptr<BackgroundJobs>& jobs) {
 }
 
 ToolList defaultTools(const std::shared_ptr<BackgroundJobs>& jobs) {
-  ToolList tools{readFileTool(), listFilesTool(), grepTool(), globTool(), writeFileTool(), editFileTool(), bashTool(jobs)};
+  ToolList tools{readFileTool(), listFilesTool(), grepTool(), globTool(), writeFileTool(), editFileTool(), deleteFileTool(), moveFileTool(), bashTool(jobs)};
   if (jobs) {
     tools << jobTools(jobs);
   }
