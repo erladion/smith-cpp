@@ -70,6 +70,14 @@ inline const QString BASH_TOOL = QStringLiteral("bash");
 
 ToolDef askTool(std::function<Answer(const Question&, const ToolContext&)> ask);
 
+inline const QString SCREENSHOT_TOOL = QStringLiteral("screenshot");
+
+// `screenshot`: starts a program on its own screen (Xvfb) in the sandbox,
+// waits until it has drawn, and returns the picture. Needs Xvfb where
+// commands run. `copies` gives the folder (on this machine) to keep a copy
+// of each picture in, numbered; none if it's empty or not given.
+ToolDef screenshotTool(std::function<QString()> copies = {});
+
 inline const QString COMMIT_TOOL = QStringLiteral("commit");
 
 // A file as it was before the agent first changed it; no content: it didn't exist.

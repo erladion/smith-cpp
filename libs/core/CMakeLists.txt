@@ -24,6 +24,7 @@ add_library(smith_core STATIC
   Memory.cpp
   Paths.cpp
   Permissions.cpp
+  Picture.cpp
   Preferences.cpp
   Process.cpp
   SessionProcess.cpp
@@ -48,6 +49,7 @@ add_library(smith_core STATIC
   tools/FileTools.cpp
   tools/JobTools.cpp
   tools/MemoryTools.cpp
+  tools/ScreenshotTool.cpp
   tools/SearchTools.cpp
   tools/SkillTool.cpp
   tools/TaskTool.cpp

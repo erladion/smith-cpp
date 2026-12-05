@@ -85,6 +85,8 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
   const QString memory = !extras.memory ? QString()
                          : "\n- When the user asks you to remember something for later sessions, save it with remember (not in a file); when they "
                            "ask you to forget something, or say a remembered note is wrong, use forget. Don't save anything they didn't ask for.";
+  const QString screenshots = !extras.screenshots ? QString()
+                              : "\n- Commands have no display: to start a program that opens a window and see it, use screenshot, not bash.";
   const QString workers = extras.workers ? "\n- A task call with can_write hands a sub-agent a piece of work to do, not only to look into: use it for parts of a "
                                            "larger job that stand on their own. Say exactly which files are its to change, and never give two "
                                            "sub-agents running at once the same files. Check what comes back before you build on it."
@@ -123,7 +125,7 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
              "adjust your plan.\n"
              "- When the task is done, reply with a short summary of what you did. The terminal renders basic Markdown (bold, italics, inline "
              "code, lists, headings, fenced code blocks) but not tables or images.")
-             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask, worktree + commits, workers + memory) +
+             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask + screenshots, worktree + commits, workers + memory) +
          sandboxSection(extras.sandbox) + contextSections(extras);
 }
 

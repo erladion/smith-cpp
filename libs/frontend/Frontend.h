@@ -79,7 +79,7 @@ struct SessionControl {
   std::function<OpenedSession(const QString& id)> open;
   // Names the session `id`, this one or another. Throws on failure.
   std::function<void(const QString& id, const QString& name)> rename;
-  // Deletes a session that isn't the current one, with its tool log. Throws on failure.
+  // Deletes a session that isn't the current one, with its tool log and screenshots. Throws on failure.
   std::function<void(const QString& id)> remove;
   // Starts recording to a new session (its file appears with the first message).
   std::function<void(const QString& model, const QString& endpoint)> startNew;

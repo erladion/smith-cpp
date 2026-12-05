@@ -112,7 +112,10 @@ std::optional<SessionStart> sessionStart(const QString& id);
 // Names a saved session that isn't open here (an open one is renamed with Session::rename).
 void renameSession(const QString& id, const QString& name);
 
-// Deletes a session's log and its tool log; returns the files removed.
+// Where the screenshot tool keeps a copy of each picture a session's model saw.
+QString screenshotsDir(const QString& id);
+
+// Deletes a session's log, its tool log and its screenshots; returns the files and folders removed.
 QStringList deleteSession(const QString& id);
 
 } // namespace Smith

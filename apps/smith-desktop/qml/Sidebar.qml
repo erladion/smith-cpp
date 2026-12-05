@@ -355,7 +355,7 @@ Rectangle {
             spacing: 14
             Text {
                 textFormat: Text.PlainText
-                text: "Delete \"" + (confirm.target.name || "") + "\" and its tool log?"
+                text: "Delete \"" + (confirm.target.name || "") + "\", its tool log and screenshots?"
                 color: Theme.text
                 font.family: Theme.textFamily
                 font.pixelSize: Theme.fontSize

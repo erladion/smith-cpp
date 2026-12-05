@@ -70,8 +70,10 @@ struct SessionChanges {
 
 // Starts the message that reminds the model of unfinished todos when it stops early.
 extern const QString TODO_REMINDER;
-// Starts the message with the images read_file opened, when nothing you typed went with them.
+// Starts the message with the images tools returned (read_file, screenshot), when nothing you typed went with them.
 extern const QString SHOWN_IMAGES;
+// Whether a user message's text is that one's.
+bool isShownImages(const QString& text);
 
 struct AgentOptions {
   ServerPtr server;
@@ -229,7 +231,7 @@ private:
   void interruptible(const CancelPtr& cancel, const std::function<void()>& work);
   void loop(const CancelPtr& cancel);
   void dropUnansweredImages(int index);
-  // The images read_file opened that the server refused: out, and the model told it can't see them.
+  // The images tools returned that the server refused: out, and the model told it can't see them.
   void dropShownImages(int index);
   // What was typed meanwhile, and the images tools opened, as one message; whether that has images.
   bool deliverQueued(const QList<Image>& shown = {});
@@ -295,7 +297,7 @@ private:
   // The last message went out in plan mode, so the next one says it's over.
   bool m_planned = false;
   bool m_reviewing = false;
-  // The server refused images read_file opened; tried again when the model changes.
+  // The server refused images tools returned; tried again when the model changes.
   bool m_imagesRefused = false;
   // For sessionChanges: each file as it was before the agent first changed it, and the tools whose changes can't be seen.
   QMap<QString, std::optional<QByteArray>> m_originals;

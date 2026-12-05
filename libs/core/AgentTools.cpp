@@ -236,7 +236,7 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
   QString warning = runLaterWarning(*tool, args);
   // Commands that would run with no sandbox are asked about every time.
   const bool unsandboxed = tool->sandboxed && !ctx.sandboxOrNone()->active();
-  if (m_pAlwaysAllowed->denies(tool->name, args)) {
+  if (m_pAlwaysAllowed->denies(tool->name, args) || (tool->shellCommand && m_pAlwaysAllowed->denies(BASH_TOOL, args))) {
     approval = "denied by the config";
     return fail("The user's config file doesn't allow this (permissions.deny). Don't try it another way; ask them how they want to proceed.", summary,
                 "denied");
@@ -292,7 +292,7 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
       }
     }
     request.canAllowAlways = !unsandboxed;
-    request.similar = tool->name == BASH_TOOL ? commandPrefix(args.value("command").toString(), unsandboxed) : QString();
+    request.similar = tool->shellCommand ? commandPrefix(args.value("command").toString(), unsandboxed) : QString();
     request.remembered = m_pAlwaysAllowed->remembers();
     const ApprovalDecision decision = requestApproval(request, cancel);
     if (decision == ApprovalDecision::Deny || cancelled(cancel)) {

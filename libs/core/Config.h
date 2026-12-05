@@ -85,6 +85,8 @@ struct Config {
   bool protectRunLater = true;
   // Whether the model gets the commit tool.
   bool commitTool = false;
+  // Whether the model gets the screenshot tool, where Xvfb is installed.
+  bool screenshotTool = true;
   // Whether sessions start with the project's memory, and the model can change it when asked (Memory.h).
   bool memory = true;
   // What runs without asking, and what is refused: a tool's name, or "bash:<start of a command>".

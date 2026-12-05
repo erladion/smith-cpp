@@ -34,7 +34,7 @@ struct Log {
 // One you sent, not a reminder the agent added.
 bool isSent(const Message& message) {
   const QString text = messageText(message);
-  return messageRole(message) == "user" && !text.startsWith(TODO_REMINDER) && !text.startsWith(SHOWN_IMAGES);
+  return messageRole(message) == "user" && !text.startsWith(TODO_REMINDER) && !isShownImages(text);
 }
 
 int sentIn(const Messages& messages) {
@@ -134,6 +134,10 @@ QString preview(const QString& first) {
 
 QString sessionsDir() {
   return dataDir() + "/sessions";
+}
+
+QString screenshotsDir(const QString& id) {
+  return dataDir() + "/screenshots/" + id;
 }
 
 Session::Session(const QString& id, const QString& file, const QJsonObject& meta)
@@ -396,6 +400,13 @@ QStringList deleteSession(const QString& id) {
       }
       removed << file;
     }
+  }
+  const QString screenshots = screenshotsDir(id);
+  if (QFileInfo::exists(screenshots)) {
+    if (!QDir(screenshots).removeRecursively()) {
+      throw SmithError(QString("Could not delete %1").arg(screenshots));
+    }
+    removed << screenshots;
   }
   return removed;
 }

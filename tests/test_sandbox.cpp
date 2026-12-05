@@ -8,7 +8,9 @@
 #include "core/ContainerSandbox.h"
 #include "core/CustomTools.h"
 #include "core/Dirs.h"
+#include "core/Images.h"
 #include "core/Jobs.h"
+#include "core/Process.h"
 #include "core/tools/Tools.h"
 #include "frontend/Worktrees.h"
 
@@ -41,6 +43,9 @@ private Q_SLOTS:
   void fileToolsWriteSessionTmp();
   void deletesAndMovesGoThroughSandbox();
   void timedOutCommandIsKilledWithChildren();
+  void screenshotNeedsXvfb();
+  void screenshotShowsTheProgram_data();
+  void screenshotShowsTheProgram();
 
   // the home folder in the bwrap sandbox
   void onlyProjectToolsAndChosenFoldersShow();
@@ -360,6 +365,93 @@ void TestSandbox::timedOutCommandIsKilledWithChildren() {
   QVERIFY(res.isError);
   QVERIFY_MATCH(res.content, "timed out");
   QVERIFY(clock.elapsed() < 5000);
+}
+
+void TestSandbox::screenshotNeedsXvfb() {
+  if (!which("Xvfb").isEmpty()) {
+    QSKIP("Xvfb is installed");
+  }
+  FakeHome fake;
+  QList<std::shared_ptr<Sandbox>> sandboxes{Sandbox::none()};
+  if (m_bwrap) {
+    sandboxes << bwrap();
+  }
+  for (const auto& sandbox : sandboxes) {
+    const ToolResult res = run(screenshotTool(), {{"command", "echo never runs"}}, context(fake.project(), sandbox));
+    QVERIFY(res.isError);
+    QVERIFY_MATCH(res.content, "^There's no Xvfb where commands run");
+    QVERIFY_NO_MATCH(res.content, "never runs");
+  }
+}
+
+void TestSandbox::screenshotShowsTheProgram_data() {
+  QTest::addColumn<bool>("sandboxed");
+  QTest::newRow("no sandbox") << false;
+  QTest::newRow("bwrap") << true;
+}
+
+void TestSandbox::screenshotShowsTheProgram() {
+  QFETCH(bool, sandboxed);
+  if (which("Xvfb").isEmpty() || which("xclock").isEmpty()) {
+    QSKIP("Xvfb and xclock aren't installed");
+  }
+  if (sandboxed) {
+    REQUIRE_BWRAP();
+  }
+  FakeHome fake;
+  ToolContext ctx = context(fake.project(), sandboxed ? bwrap() : Sandbox::none());
+  QByteArray saved;
+  ctx.afterWrite = [&](const QString&, const QByteArray& content) { saved = content; };
+  TempDir copies(QDir::tempPath(), "smith-shots-");
+  const ToolDef tool = screenshotTool([&]() { return copies.file("session"); });
+
+  const ToolResult shot =
+      run(tool, {{"command", "echo clock up; xclock -geometry 120x100+20+30"}, {"width", 400}, {"height", 300}, {"save_as", "shots/clock.png"}}, ctx);
+  QVERIFY2(!shot.isError, qPrintable(shot.content));
+  QVERIFY_MATCH(shot.content, "^Screenshot of what the program drew: \\d+×\\d+ at \\d+,\\d+ on a 400×300 screen, taken once it had stopped changing");
+  QVERIFY_MATCH(shot.content, "Saved as shots/clock\\.png\\. A copy is in .*\\. It's shown to you");
+  QVERIFY_MATCH(shot.content, "Its output:\nclock up");
+  QCOMPARE(shot.images.size(), 1);
+  QCOMPARE(imageType(shot.images[0].data), QString("image/png"));
+  QFile png(fake.project() + "/shots/clock.png");
+  QVERIFY(png.open(QIODevice::ReadOnly));
+  QCOMPARE(png.readAll(), shot.images[0].data);
+  QCOMPARE(saved, shot.images[0].data);
+
+  // A copy for the user, numbered in the session's folder; the picture is named after save_as.
+  QVERIFY_MATCH(shot.content, "A copy is in " + QRegularExpression::escape(copies.file("session/1.png")));
+  QFile copy(copies.file("session/1.png"));
+  QVERIFY(copy.open(QIODevice::ReadOnly));
+  QCOMPARE(copy.readAll(), shot.images[0].data);
+  QCOMPARE(shot.images[0].path, QString("shots/clock.png"));
+  const ToolResult again = run(tool, {{"command", "xclock -geometry 120x100"}, {"width", 400}, {"height", 300}}, ctx);
+  QVERIFY2(!again.isError, qPrintable(again.content));
+  QVERIFY(QFile::exists(copies.file("session/2.png")));
+  QCOMPARE(again.images[0].path, copies.file("session/2.png"));
+
+  // Nothing drawn: said so, without waiting for the program to end.
+  QElapsedTimer clock;
+  clock.start();
+  const ToolResult nothing = run(tool, {{"command", "sleep 37"}, {"wait_ms", 1000}}, ctx);
+  QVERIFY(nothing.isError);
+  QVERIFY_MATCH(nothing.content, "^Nothing appeared on the screen in 1 s");
+  QVERIFY(clock.elapsed() < 10000);
+
+  const ToolResult ended = run(tool, {{"command", "echo no window here; exit 3"}}, ctx);
+  QVERIFY(ended.isError);
+  QVERIFY_MATCH(ended.content, "^The command ended \\(exit code 3\\) after [0-9.]+ s without showing anything");
+  QVERIFY_MATCH(ended.content, "Its output:\nno window here");
+
+  // Only pictures are kept.
+  QCOMPARE(QDir(copies.file("session")).entryList(QDir::Files).size(), 2);
+
+  // Nothing it started is left running.
+  if (!which("pgrep").isEmpty()) {
+    QProcess pgrep;
+    pgrep.start("pgrep", {"-f", "smith-screenshot|xclock -geometry 120x100|sleep 37"});
+    QVERIFY(pgrep.waitForFinished());
+    QCOMPARE(QString::fromUtf8(pgrep.readAllStandardOutput()), QString());
+  }
 }
 
 namespace {

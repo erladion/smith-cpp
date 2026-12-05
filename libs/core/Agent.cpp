@@ -46,11 +46,16 @@ QString repeatKey(const QString& name, const QString& args, const ToolResult& re
 } // namespace
 
 const QString TODO_REMINDER = "[Reminder] Your todo list still has unfinished steps:";
-const QString SHOWN_IMAGES = "[The images read_file opened: a tool result can only be text, so they're here.]";
+const QString SHOWN_IMAGES = "[The images the tools returned: a tool result can only be text, so they're here.]";
+
+bool isShownImages(const QString& text) {
+  // Older sessions said "read_file opened".
+  return text.startsWith(SHOWN_IMAGES) || text.startsWith("[The images read_file opened:");
+}
 
 namespace {
 
-const QString IMAGES_REFUSED = "[Smith: the server refused the request with the images read_file opened, so this model most likely can't see "
+const QString IMAGES_REFUSED = "[Smith: the server refused the request with the images the tools returned, so this model most likely can't see "
                                "images. They were taken out. Check images another way, such as comparing them with a command.]";
 
 } // namespace
@@ -635,7 +640,7 @@ void Agent::dropShownImages(int index) {
     QMutexLocker lock(&m_mutex);
     m_imagesRefused = true;
   }
-  emitEvent(Event::Notice{NoticeLevel::Warn, "The server refused the request with the images read_file opened, so Smith took them out and told "
+  emitEvent(Event::Notice{NoticeLevel::Warn, "The server refused the request with the images the tools returned, so Smith took them out and told "
                                              "the model it most likely can't see images. Switching models lets it try again."});
 }
 

@@ -66,7 +66,7 @@ folder argument and the options marked "both".
 | `-c`, `--continue` | both | Resume the most recent session in this folder. |
 | `-r`, `--resume <id\|name>` | both | Resume a session by id or name, in the folder it was in. |
 | `--sessions` | smith | List saved sessions from every folder (`smith <folder> --sessions`: only that folder's). |
-| `--delete <id\|name>` | smith | Delete a session and its tool log. Asks first, unless `--yes` is given. |
+| `--delete <id\|name>` | smith | Delete a session, its tool log and screenshots. Asks first, unless `--yes` is given. |
 | `-p`, `--print <prompt>` | smith | Run one prompt without the interface. The answer goes to stdout and tool calls to stderr. |
 | `-y`, `--yes` | smith | With `--print`, allow every tool call without asking (otherwise those that would ask are refused). With `--delete`, don't ask. |
 | `--batch <file>` | smith | Run the tasks in a Markdown file one after another, each in a task worktree of its own, and print a report. See [Batches](#batches). |
@@ -163,6 +163,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
 | `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. `/thinking` switches it, and what it picks is used from then on. |
 | `commitTool` | `false` | Give the model the `commit` tool (see [Committing](#committing)). |
+| `screenshotTool` | `true` | Give the model the `screenshot` tool, where Xvfb is installed (see [Screenshots](#screenshots)). |
 | `memory` | `true` | Start each session with the project's [memory](#memory), and give the model the `remember` and `forget` tools. |
 | `protectRunLater` | `true` | Changes to files that run outside the sandbox later always ask, and are reported (see [Files that run later](#files-that-run-later)). |
 | `permissions.allow` | `[]` | What runs without asking: a tool's name, or `"bash:<start of a command>"`. |
@@ -260,6 +261,8 @@ the config file can allow or refuse things everywhere:
 - With `--sandbox off`, rules apply more narrowly. There an option or a quoted argument can make
   a program run anything (`git -c`, `find -exec`), so only plain arguments (names and paths) can
   follow the rule, and "always allow bash" isn't offered.
+- `bash:` rules apply to the commands `screenshot` starts too, and the same kind of rule allows
+  them for that tool alone: `screenshot:./build/app`.
 - A deny rule refuses the command wherever it appears in a command line, however it is written:
   `cd x && git push`, `bash -c 'git push'` and `/usr/bin/git -C . push` are all refused. It guards
   against mistakes, not against everything: a script or a git alias that pushes isn't seen.
@@ -341,6 +344,7 @@ These are the tools the model gets:
 | `delete_file` | Delete files (not folders). | Yes, with the files. |
 | `move_file` | Move or rename a file (not a folder), never over another. | Yes. |
 | `bash` | Run a shell command in the sandbox, optionally in the background. | Yes. |
+| `screenshot` | Start a program that opens a window on a screen of its own, wait until it has drawn, and show the model a picture of it; the program is then stopped. Only where Xvfb is installed (see [Screenshots](#screenshots)). | Yes, with the command. |
 | `bash_output`, `bash_kill` | Read a background command's output, or stop it. | No. |
 | `todo_write` | Keep the checklist the model plans with. | No. |
 | `ask_user` | Ask you a question with choices. | It is the question. |
@@ -561,6 +565,28 @@ single match is edited, with `new_string` indented to fit (in tabs where the fil
 the model is told so. Several matches, or none, are an error. With none, the error shows the lines
 that come closest, so the model can copy them instead of reading the file again.
 
+### Screenshots
+
+Commands have no display: the sandbox hides yours, on purpose, since a program that can reach it
+can read your keys and type into your other windows. To see a program that opens a window, the
+model uses `screenshot`, which runs it on a screen of its own instead:
+
+- In one sandboxed call, it starts Xvfb (an X server that draws into memory), starts the command
+  on it, waits until the screen has changed and then stopped changing, takes the picture, and stops
+  the program and everything it started. It all happens in one call because nothing a command
+  starts outlives it.
+- The picture is cut to what was drawn and sent to the model as a PNG, with the program's output.
+  A copy of each is kept in `~/.local/share/smith/screenshots/<session>/` (`1.png`, `2.png`, …,
+  readable by you only), so you can see what the model saw; the result names it, and deleting the
+  session deletes them. `save_as` also saves it in the project. If nothing appears within `wait_ms` (15 s by default),
+  or the program exits first, the model is told that instead, with the output.
+- It needs only Xvfb where commands run: `xvfb` on Debian and Ubuntu, `xorg-x11-server-Xvfb` on
+  RHEL and Fedora. Without it the tool isn't offered; in a container sandbox it is, and says so if
+  the image lacks it. Qt and GTK programs are told to use X11, and OpenGL draws in software
+  (`LIBGL_ALWAYS_SOFTWARE`), which works but is slow.
+- The model sees only a picture. It can't click or type into the program, and a model that
+  can't see images is told it isn't shown.
+
 ### Committing
 
 Smith commits only the files you or the model name, as they are, so whatever else you have
@@ -618,7 +644,7 @@ file in the project, which the agent could have changed.
   disk; `@shot.png` works too. Each picture is labelled with its file, so the model doesn't try to
   open it. If the server refuses the request, the pictures are taken out of the conversation again.
 - **Images the model opens.** When the model reads an image with `read_file`, a render or a
-  screenshot it made, it sees the picture, so it can judge how something looks without writing a
+  screenshot it made, or takes one with [`screenshot`](#screenshots), it sees the picture, so it can judge how something looks without writing a
   script to measure pixels. A tool result can only be text, so the pictures go in a message after
   the results, together with anything you typed meanwhile. If the server refuses them, the model
   most likely can't see images: Smith takes them out, tells the model, and asks again; later reads
@@ -783,7 +809,8 @@ There is one QtTest suite per area: `units`, `tools`, `sandbox`, `features`, `ag
 `worktrees`, `frontend` (what the two apps share to run turns) and `desktop`. The agent tests run
 the real loop against a scripted fake server (`tests/FakeServer.h`), and the sandbox tests run
 real commands through bubblewrap. Tests that need something missing skip themselves: bwrap,
-ripgrep, or docker with the ubi9 images for the container tests. The `desktop` test loads the
+ripgrep, Xvfb and xclock for the screenshot tests, or docker with the ubi9 images for the container
+tests. The `desktop` test loads the
 QML offscreen and runs a whole turn through it; with `SMITH_SHOTS_DIR=<dir>` it saves a
 screenshot of each step (`SMITH_TEST_THEME=plain` for the other theme).
 
@@ -810,6 +837,7 @@ libs/core/                the agent, no UI. Agent.* is the loop and its turns; A
   Tool.*, CustomTools.*   tool definitions, JSON Schema validation, output truncation; tool.json tools
   tools/                  the built-in tools
   EditMatch.*             edit_file's matching with whitespace ignored, and closest lines
+  Picture.*               screenshots: XWD in, cropped, PNG out
   ...                     think-tag parser, diff (Myers), undo checkpoints, run-later files,
                           images and @ mentions, file listing, skills, AGENTS.md loading,
                           system prompt

@@ -108,7 +108,7 @@ void SessionCommands::openSessionPicker(bool everywhere) {
                                              }
                                              const int turns = byId.value(item.value).turns;
                                              return Tui::PickerAction::Check{
-                                                 QString("Delete \"%1\" (%2) and its tool log?").arg(item.label, plural(turns, "message")), {}};
+                                                 QString("Delete \"%1\" (%2), its tool log and screenshots?").arg(item.label, plural(turns, "message")), {}};
                                            }});
   m_app.openPicker(
       std::make_unique<Tui::Picker>(title, items, current, options),

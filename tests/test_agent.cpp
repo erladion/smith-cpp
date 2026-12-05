@@ -37,6 +37,7 @@ private Q_SLOTS:
   void parallelCallsAreCapped();
   void unsandboxedCommandsAlwaysAsk();
   void commandsLikeOneAllowedStopAsking();
+  void screenshotCommandsFollowBashRules();
   void unreadableChunksAreReported();
   void streamSplitBeforeJsonIsRead();
   void messageTypedDuringToolCallIsDelivered();
@@ -480,6 +481,32 @@ void TestAgent::commandsLikeOneAllowedStopAsking() {
   QCOMPARE(saved, QStringList({"bash:echo one"}));
   const QJsonArray sent = messagesOf(m_pFake->requests()[4]);
   QVERIFY_MATCH(sent[sent.size() - 1].toObject().value("content").toString(), "config file doesn't allow this");
+}
+
+void TestAgent::screenshotCommandsFollowBashRules() {
+  auto shot = [](const QString& id, const QString& command) {
+    return FakeServer::stream({FakeServer::callDelta(0, id, SCREENSHOT_TOOL, {{"command", command}})}, "tool_calls");
+  };
+  m_pFake->setScript({
+      shot("s1", "printf x"),
+      shot("s2", "make run"),
+      FakeServer::text("Done."),
+  });
+  QStringList asked;
+  auto h = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) {
+    options.tools << screenshotTool();
+    options.alwaysAllowed = std::make_shared<AllowedTools>();
+    options.alwaysAllowed->setConfigured({}, {"bash:printf"});
+    options.approve = [&](const ApprovalRequest& request) {
+      asked << QString("%1|%2").arg(request.summary, request.similar);
+      return ApprovalDecision::Deny;
+    };
+  });
+  h->agent->send("go", makeCancel());
+
+  // A command bash may not run, screenshot may not either; one it may is offered as a rule like bash's.
+  QVERIFY_MATCH(toolResults(m_pFake->requests()[1]).join("\n"), "config file doesn't allow this");
+  QCOMPARE(asked, QStringList({"make run|make run"}));
 }
 
 void TestAgent::unsandboxedCommandsAlwaysAsk() {

@@ -1070,7 +1070,7 @@ void Controller::deleteSession(const QString& id, const QString& name) {
     notice(NoticeLevel::Error, "Could not delete the session: " + errorMessage(error));
     return;
   }
-  notice(NoticeLevel::Info, QString("Deleted the session \"%1\" (%2) and its tool log.").arg(name.isEmpty() ? id : name, id));
+  notice(NoticeLevel::Info, QString("Deleted the session \"%1\" (%2), its tool log and screenshots.").arg(name.isEmpty() ? id : name, id));
   Q_EMIT sessionsChanged();
 }
 

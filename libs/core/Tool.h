@@ -30,7 +30,7 @@ struct ToolContext {
   std::function<void(const QString& file, const QByteArray& content)> afterWrite;
   // After deleting a file, or moving it away (beforeWrite first, as for a write).
   std::function<void(const QString& file)> afterRemove;
-  // Whether images read_file opens go to the model: not once the server has refused them.
+  // Whether images tools return go to the model: not once the server has refused them.
   bool showImages = true;
 
   // The sandbox, or a "none" sandbox when there is no sandbox.
@@ -74,6 +74,9 @@ struct ToolDef {
   // or tells undo about each it changes (beforeWrite, afterWrite, afterRemove).
   // Otherwise its changes are taken to be ones undo can't see, as bash's are.
   bool tracked = false;
+  // Its "command" input is a shell command, as bash's is: bash's deny rules apply
+  // to it as well, and the user can allow commands that start the same way.
+  bool shellCommand = false;
   // What a call gets beyond what commands get, for the approval prompt: "the network, JIRA_TOKEN".
   QString extraAccess;
   // One-line description of a call, shown in the transcript and approval prompt.

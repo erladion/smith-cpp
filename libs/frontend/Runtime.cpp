@@ -4,6 +4,7 @@
 #include "core/Dirs.h"
 #include "core/Errors.h"
 #include "core/Preferences.h"
+#include "core/Process.h"
 #include "core/Prompt.h"
 #include "core/Reasoning.h"
 #include "core/Toolchain.h"
@@ -384,6 +385,8 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   extras.commits = m_config.commitTool && project.worktreeBranch.isEmpty() && !findRepoRoot(project.cwd).isEmpty();
   // Changed only when the user asks, so not in runs nobody watches.
   extras.memory = project.memory && hooks.ask;
+  // A container has its own programs; it says so itself if Xvfb isn't one of them.
+  extras.screenshots = m_config.screenshotTool && (m_pSandbox->type() == SandboxType::Container || !which("Xvfb").isEmpty());
   PromptExtras subagentExtras;
   subagentExtras.instructions = project.instructions;
   subagentExtras.skills = project.skills;
@@ -403,6 +406,13 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   options.maxSteps = m_maxSteps;
   options.sandbox = m_pSandbox;
   options.tools = project.tools;
+  if (extras.screenshots) {
+    // A copy of each, for the user to see what the model saw.
+    options.tools << screenshotTool([weak = weak_from_this()]() {
+      const auto self = weak.lock();
+      return self ? screenshotsDir(self->session()->id()) : QString();
+    });
+  }
   options.systemPrompt = buildSystemPrompt(project.cwd, extras);
   if (m_config.subagents) {
     options.subagentPrompt = buildSubagentPrompt(project.cwd, subagentExtras);

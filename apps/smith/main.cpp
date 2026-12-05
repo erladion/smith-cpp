@@ -75,7 +75,7 @@ Sessions:
   -c, --continue         Resume the most recent session in this directory
   -r, --resume <id|name> Resume a session by id or name (in the folder it was in)
   --sessions             List saved sessions from every folder (smith <folder> --sessions: only that one)
-  --delete <id|name>     Delete a session and its tool log (asks first; --yes doesn't)
+  --delete <id|name>     Delete a session, its tool log and screenshots (asks first; --yes doesn't)
 
 One-shot:
   -p, --print <prompt>   Run one prompt without the TUI and print the answer
@@ -162,7 +162,7 @@ void printSessions(const QString& cwd) {
   out(QString("\n%1. Resume one with: smith --resume <id or name>").arg(plural(sessions.size(), "session")));
 }
 
-// smith --delete: shows the session, asks (unless --yes), and deletes it with its tool log.
+// smith --delete: shows the session, asks (unless --yes), and deletes it with its tool log and screenshots.
 void deleteFromCommandLine(const QString& idOrName, bool yes) {
   const QString id = findSession(idOrName);
   QString what = id;
@@ -176,7 +176,7 @@ void deleteFromCommandLine(const QString& idOrName, bool yes) {
     if (!Tui::Terminal::isInteractive()) {
       throw SmithError(QString("Not deleting %1 without asking; pass --yes to delete it anyway.").arg(what));
     }
-    std::fputs(QString("Delete %1, and its tool log? [y/N] ").arg(what).toUtf8().constData(), stdout);
+    std::fputs(QString("Delete %1, its tool log and screenshots? [y/N] ").arg(what).toUtf8().constData(), stdout);
     std::fflush(stdout);
     std::string answer;
     std::getline(std::cin, answer);

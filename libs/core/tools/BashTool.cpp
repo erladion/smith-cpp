@@ -96,6 +96,7 @@ ToolDef bashTool(const std::shared_ptr<BackgroundJobs>& jobs) {
   tool.name = "bash";
   tool.readOnly = false;
   tool.sandboxed = true;
+  tool.shellCommand = true;
   if (!jobs) {
     tool.description = DESCRIPTION;
     tool.schema = commandProperties(false);

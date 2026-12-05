@@ -15,6 +15,7 @@
 #include "core/Mentions.h"
 #include "core/FileList.h"
 #include "core/Permissions.h"
+#include "core/Picture.h"
 #include "core/RunLater.h"
 #include "core/Session.h"
 #include "core/Think.h"
@@ -22,7 +23,9 @@
 #include "core/ToolLog.h"
 #include "core/Version.h"
 
+#include <QMap>
 #include <QProcess>
+#include <QtEndian>
 
 using namespace Smith;
 using namespace TestUtil;
@@ -70,6 +73,7 @@ private Q_SLOTS:
   void truncateLogKeepsErrorLines();
   void promptSaysWhereCommandsRun();
   void memoryKeepsTheFileAsWritten();
+  void screensBecomePngs();
 
   // smith --delete
   void deleteAsksFirst();
@@ -201,8 +205,9 @@ void TestUnits::deletingASessionRemovesItsLogs() {
   const QString id = session->id();
   ToolLog([id]() { return id; }, []() { return QString("/del"); }).write(ToolRun{"2026-01-01T00:00:00.000Z", "bash", QJsonObject{}, {}, "ok", 1, "", {}});
   QVERIFY(exists(toolLogFile(id)));
-  QCOMPARE(deleteSession(id), QStringList({session->file(), toolLogFile(id)}));
-  QVERIFY(!exists(session->file()) && !exists(toolLogFile(id)));
+  write(screenshotsDir(id) + "/1.png", "picture");
+  QCOMPARE(deleteSession(id), QStringList({session->file(), toolLogFile(id), screenshotsDir(id)}));
+  QVERIFY(!exists(session->file()) && !exists(toolLogFile(id)) && !exists(screenshotsDir(id)));
   QVERIFY_THROWS_MATCH(deleteSession(id), "No session");
   QVERIFY_THROWS_MATCH(deleteSession("../config"), "Not a session id");
 }
@@ -566,6 +571,95 @@ void TestUnits::promptSaysWhereCommandsRun() {
   QVERIFY_NO_MATCH(prompt, "remember");
   extras.memory = true;
   QVERIFY_MATCH(buildSystemPrompt("/p", extras), "- When the user asks you to remember something for later sessions, save it with remember");
+  QVERIFY_NO_MATCH(prompt, "screenshot");
+  extras.screenshots = true;
+  QVERIFY_MATCH(buildSystemPrompt("/p", extras), "- Commands have no display: to start a program that opens a window and see it, use screenshot");
+}
+
+namespace {
+
+// An XWD file as Xvfb keeps its screen: a big-endian header, a colour map, then the pixels.
+QByteArray xwd(int width, int height, int bpp, bool msbFirst, quint32 red, quint32 green, quint32 blue, const QMap<QPair<int, int>, quint32>& pixels) {
+  const int bytes = bpp / 8;
+  // Padded, as a server may.
+  const int stride = width * bytes + 4;
+  const QByteArray name("screen\0\0", 8);
+  const int colors = 2;
+  const quint32 fields[25] = {quint32(100 + name.size()), 7, 2, 24, quint32(width), quint32(height), 0, msbFirst ? 1u : 0u, 32, 0, 32,
+                              quint32(bpp), quint32(stride), 4, red, green, blue, 8, 256, colors, quint32(width), quint32(height), 0, 0, 0};
+  QByteArray data;
+  for (const quint32 field : fields) {
+    char be[4];
+    qToBigEndian(field, be);
+    data.append(be, 4);
+  }
+  data.append(name);
+  data.append(QByteArray(colors * 12, '\x7f'));
+  for (int y = 0; y < height; y++) {
+    QByteArray row(stride, '\0');
+    for (int x = 0; x < width; x++) {
+      const quint32 pixel = pixels.value({x, y}, 0);
+      for (int b = 0; b < bytes; b++) {
+        const int shift = msbFirst ? 8 * (bytes - 1 - b) : 8 * b;
+        row[x * bytes + b] = char((pixel >> shift) & 0xFF);
+      }
+    }
+    data.append(row);
+  }
+  return data;
+}
+
+QByteArray rgbAt(const Picture& picture, int x, int y) {
+  return picture.rgb.mid((y * picture.width + x) * 3, 3);
+}
+
+} // namespace
+
+void TestUnits::screensBecomePngs() {
+  // 32 bits a pixel, least significant byte first, as Xvfb on x86.
+  const Picture screen = pictureFromXwd(xwd(5, 4, 32, false, 0xFF0000, 0xFF00, 0xFF, {{{1, 1}, 0xFF0000}, {{3, 2}, 0x00FF80}}));
+  QCOMPARE(screen.width, 5);
+  QCOMPARE(screen.height, 4);
+  QCOMPARE(rgbAt(screen, 1, 1), QByteArray("\xFF\0\0", 3));
+  QCOMPARE(rgbAt(screen, 3, 2), QByteArray("\0\xFF\x80", 3));
+  QCOMPARE(rgbAt(screen, 0, 0), QByteArray(3, '\0'));
+
+  // Cut to what was drawn: everything that isn't black.
+  const QRect area = drawnArea(screen);
+  QCOMPARE(area, QRect(1, 1, 3, 2));
+  const Picture shot = cropped(screen, area);
+  QCOMPARE(shot.width, 3);
+  QCOMPARE(shot.height, 2);
+  QCOMPARE(rgbAt(shot, 0, 0), QByteArray("\xFF\0\0", 3));
+  QCOMPARE(rgbAt(shot, 2, 1), QByteArray("\0\xFF\x80", 3));
+  QVERIFY(drawnArea(pictureFromXwd(xwd(3, 3, 32, false, 0xFF0000, 0xFF00, 0xFF, {}))).isEmpty());
+
+  // 16 bits, most significant byte first: 5-6-5 scaled up to 8 bits a channel.
+  const Picture small = pictureFromXwd(xwd(2, 1, 16, true, 0xF800, 0x07E0, 0x001F, {{{0, 0}, 0xF800}, {{1, 0}, 0x07E0 | 0x0010}}));
+  QCOMPARE(rgbAt(small, 0, 0), QByteArray("\xFF\0\0", 3));
+  QCOMPARE(rgbAt(small, 1, 0), QByteArray("\0\xFF\x83", 3));
+
+  // The PNG: signature, then IHDR, IDAT and IEND, each with its CRC.
+  const QByteArray png = pngOf(shot);
+  QVERIFY(png.startsWith("\x89PNG\r\n\x1a\n"));
+  QCOMPARE(imageType(png), QString("image/png"));
+  QCOMPARE(png.mid(12, 4), QByteArray("IHDR"));
+  QCOMPARE(qFromBigEndian<quint32>(png.constData() + 16), 3u);
+  QCOMPARE(qFromBigEndian<quint32>(png.constData() + 20), 2u);
+  // The well-known CRC of an empty IEND chunk.
+  QCOMPARE(png.right(12), QByteArray("\0\0\0\0IEND\xAE\x42\x60\x82", 12));
+  const int idat = png.indexOf("IDAT");
+  const quint32 length = qFromBigEndian<quint32>(png.constData() + idat - 4);
+  QByteArray zlib(4, '\0');
+  qToBigEndian(quint32(3 * 2 * 3 + 2), zlib.data());
+  const QByteArray rows = qUncompress(zlib + png.mid(idat + 4, int(length)));
+  QCOMPARE(rows, QByteArray(1, '\0') + shot.rgb.left(9) + QByteArray(1, '\0') + shot.rgb.mid(9));
+
+  // Not an XWD picture it can read.
+  QVERIFY_THROWS_MATCH(pictureFromXwd(QByteArray(50, 'x')), "too short");
+  QByteArray truncated = xwd(5, 4, 32, false, 0xFF0000, 0xFF00, 0xFF, {});
+  truncated.chop(10);
+  QVERIFY_THROWS_MATCH(pictureFromXwd(truncated), "shorter than its header says");
 }
 
 void TestUnits::memoryKeepsTheFileAsWritten() {
