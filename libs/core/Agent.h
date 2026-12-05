@@ -227,6 +227,8 @@ private:
 
   // The system prompt, with what memory has now.
   Message systemMessage() const;
+  // With m_mutex held: drops what the turns so far left (undo points, plan mode's note, the session's changes).
+  void forgetTurns();
   void emitEvent(const AgentEvent& event) const;
   void interruptible(const CancelPtr& cancel, const std::function<void()>& work);
   void loop(const CancelPtr& cancel);

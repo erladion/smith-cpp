@@ -3,7 +3,6 @@
 #include "core/Dirs.h"
 #include "core/Errors.h"
 
-#include <QCoreApplication>
 #include <QFileInfo>
 
 namespace Smith::Desktop {
@@ -44,10 +43,9 @@ void Backend::refreshWorktrees() {
         m_inRepository = listed->has_value();
         m_worktreeList = listed->value_or(QList<Worktree>{});
         m_worktrees.clear();
-        const qint64 self = QCoreApplication::applicationPid();
         for (const Worktree& worktree : m_worktreeList) {
           const QString summary = summaries->value(worktree.path);
-          const bool elsewhere = worktree.openBy != 0 && worktree.openBy != self;
+          const bool elsewhere = openElsewhere(worktree);
           QStringList hint{worktree.branch.isEmpty() ? "detached at " + worktree.head : worktree.branch};
           if (!worktree.main) {
             hint << summary;
@@ -73,8 +71,7 @@ void Backend::refreshWorktrees() {
 }
 
 bool Backend::isCurrent(const Worktree& worktree) const {
-  const QString cwd = realPath(m_controller.project().cwd);
-  return cwd == worktree.path || cwd.startsWith(worktree.path + "/");
+  return isCurrentWorktree(worktree, m_controller.project().cwd);
 }
 
 std::optional<Worktree> Backend::worktreeAt(const QString& path) const {
@@ -94,10 +91,8 @@ std::optional<Worktree> Backend::findTask(const QString& task) {
     notice(NoticeLevel::Error, QString("%1 isn't in a git repository.").arg(tildify(m_controller.project().cwd)));
     return std::nullopt;
   }
-  for (const Worktree& worktree : m_worktreeList) {
-    if (!worktree.main && (task.isEmpty() ? isCurrent(worktree) : worktree.task == task)) {
-      return worktree;
-    }
+  if (const std::optional<Worktree> found = findTaskWorktree(m_worktreeList, task, m_controller.project().cwd)) {
+    return found;
   }
   notice(NoticeLevel::Error, task.isEmpty() ? QString("You're not in a task worktree: name the task (e.g. /land fix-login), or pick one in the sidebar.")
                                             : QString("There's no task \"%1\" here; the sidebar lists them.").arg(task));
@@ -162,7 +157,7 @@ void Backend::reviewLanding(const QString& path) {
   if (!found || found->main) {
     return;
   }
-  if (found->openBy != 0 && found->openBy != QCoreApplication::applicationPid()) {
+  if (openElsewhere(*found)) {
     notice(NoticeLevel::Error, QString("%1 is open in another Smith (pid %2), where the agent may still be working. Land it from there, or quit "
                                        "that one first.")
                                    .arg(found->branch)
@@ -175,16 +170,9 @@ void Backend::reviewLanding(const QString& path) {
   const std::shared_ptr<Agent> agent = m_controller.agent();
   setLanding(QVariantMap{{"stage", "loading"}, {"branch", worktree.branch}});
   background("Reading the changes…", [this, worktree, request, agent]() -> std::function<void()> {
-    Landing landing;
-    QString message;
+    LandingPlan landing;
     try {
-      landing.worktree = worktree;
-      landing.changes = worktreeChanges(worktree);
-      landing.mainPath = mainCheckout(worktree.path);
-      landing.target = currentBranch(landing.mainPath);
-      if (!landing.changes.files.isEmpty()) {
-        message = suggestCommitMessage(agent, worktree, landing.changes, request, makeCancel());
-      }
+      landing = planLanding(worktree, agent, request);
     } catch (const std::exception& error) {
       const QString text = errorMessage(error);
       return [this, text]() {
@@ -192,11 +180,10 @@ void Backend::reviewLanding(const QString& path) {
         notice(NoticeLevel::Error, text);
       };
     }
-    return [this, landing, message]() {
+    return [this, landing]() {
       if (landing.changes.isEmpty()) {
         setLanding({});
-        notice(NoticeLevel::Info, QString("Nothing to land: %1 has no changes, and %2 has all its commits.")
-                                      .arg(landing.worktree.branch, landing.target.isEmpty() ? QString("your checkout") : landing.target));
+        notice(NoticeLevel::Info, nothingToLand(landing));
         return;
       }
       m_landingState = landing;
@@ -214,7 +201,7 @@ void Backend::reviewLanding(const QString& path) {
           {"summary", changeSummary(landing.changes)},
           {"files", files},
           {"pending", landing.changes.pendingCommits},
-          {"message", message},
+          {"message", landing.message},
           {"uncommitted", !landing.changes.files.isEmpty()},
       });
     };
@@ -225,7 +212,7 @@ void Backend::land(const QString& mode, const QString& message) {
   if (!m_landingState || m_controller.turns().busy()) {
     return;
   }
-  const Landing landing = *m_landingState;
+  const LandingPlan landing = *m_landingState;
   const LandMode landMode = mode == "merge" ? LandMode::Merge : mode == "branch" ? LandMode::BranchOnly : LandMode::CherryPick;
   QVariantMap next = m_landing;
   if (!landing.changes.files.isEmpty() && message.trimmed().isEmpty()) {
@@ -287,7 +274,7 @@ void Backend::removeWorktree(const QString& path, bool discard) {
   if (!found || found->main) {
     return;
   }
-  if (found->openBy != 0 && found->openBy != QCoreApplication::applicationPid()) {
+  if (openElsewhere(*found)) {
     notice(NoticeLevel::Error, QString("%1 is open in another Smith (pid %2). Remove it from there, or quit that one first.")
                                    .arg(found->branch)
                                    .arg(found->openBy));

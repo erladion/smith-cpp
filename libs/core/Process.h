@@ -70,4 +70,7 @@ void killProcessGroup(qint64 pid);
 // Finds an executable on PATH without running it; empty if not found.
 QString which(const QString& name);
 
+// `text` as one word for a shell command line, in single quotes.
+QString shellQuote(const QString& text);
+
 } // namespace Smith

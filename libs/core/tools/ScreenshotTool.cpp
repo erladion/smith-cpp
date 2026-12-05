@@ -119,10 +119,6 @@ cat "$dir/shot.xwd"
 const QString NO_XVFB = "There's no Xvfb where commands run, so there's no screen to start the program on. Tell the user: it's the xvfb package "
                         "(xorg-x11-server-Xvfb on RHEL and Fedora). Don't try to show the program some other way.";
 
-QString shellQuote(const QString& text) {
-  return "'" + QString(text).replace("'", "'\\''") + "'";
-}
-
 QString seconds(int ms) {
   return QString::number(ms / 1000.0, 'f', ms % 1000 == 0 ? 0 : 1) + " s";
 }
@@ -251,13 +247,7 @@ ToolResult takeScreenshot(const QJsonObject& input, const ToolContext& ctx, cons
   }
   text += " The program was stopped afterwards.";
   if (!file.isEmpty()) {
-    if (ctx.beforeWrite) {
-      ctx.beforeWrite(file);
-    }
-    sandbox->writeBytes(file, png, ctx.cwd);
-    if (ctx.afterWrite) {
-      ctx.afterWrite(file, png);
-    }
+    ctx.writeFile(file, png);
     text += QString(" Saved as %1.").arg(input.value("save_as").toString());
   }
   // For the user to look at what the model saw.

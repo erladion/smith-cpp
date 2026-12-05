@@ -136,4 +136,28 @@ void clearWorktreeOpen(const QString& checkout);
 QString suggestCommitMessage(const std::shared_ptr<Agent>& agent, const Worktree& worktree, const WorktreeChanges& changes,
                              const QString& request, const CancelPtr& cancel);
 
+// Whether `cwd` is in the worktree, as a session working there is.
+bool isCurrentWorktree(const Worktree& worktree, const QString& cwd);
+// Whether another running Smith has it open, where its agent may still be working.
+bool openElsewhere(const Worktree& worktree);
+// The task worktree named `task`, or with no name the one `cwd` is in.
+std::optional<Worktree> findTaskWorktree(const QList<Worktree>& worktrees, const QString& task, const QString& cwd);
+
+// What landing a worktree takes, worked out before asking the user anything.
+struct LandingPlan {
+  Worktree worktree;
+  WorktreeChanges changes;
+  QString mainPath;
+  // The main checkout's branch; empty when it isn't on one.
+  QString target;
+  // The model's suggestion, when there's something to commit.
+  QString message;
+};
+
+// Reads the changes and asks `agent` for a commit message. `request` as for
+// suggestCommitMessage. Throws when git fails.
+LandingPlan planLanding(const Worktree& worktree, const std::shared_ptr<Agent>& agent, const QString& request);
+// For a plan whose changes are empty.
+QString nothingToLand(const LandingPlan& plan);
+
 } // namespace Smith

@@ -17,14 +17,7 @@ inline const QString DEFAULT_IMAGE = QStringLiteral("registry.access.redhat.com/
 extern const QString EXAMPLE_CONFIG;
 
 // The sandbox settings, with defaults filled in and ~ expanded.
-struct SandboxConfig {
-  SandboxType type = SandboxType::Bwrap;
-  bool network = false;
-  QStringList env;
-  std::optional<Limits> limits;
-  HomeView home;
-  ContainerSettings container;
-};
+using SandboxConfig = SandboxOptions;
 
 // What goes with requests for a model: an endpoint's, or a "models" entry's.
 struct ModelSettings {

@@ -54,11 +54,6 @@ QList<ModelInfo> Server::listModels(bool refresh, const CancelPtr& cancel) {
   return models;
 }
 
-std::optional<QList<ModelInfo>> Server::cachedModels() const {
-  QMutexLocker lock(&m_mutex);
-  return m_models;
-}
-
 QString Server::chooseModel(const QStringList& preferred, const CancelPtr& cancel) {
   QList<ModelInfo> models;
   try {

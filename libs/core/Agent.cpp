@@ -186,12 +186,16 @@ void Agent::reset() {
   replaceHistory({});
   {
     QMutexLocker lock(&m_mutex);
-    m_turns.clear();
-    m_planned = false;
-    m_originals.clear();
-    m_untracked.clear();
+    forgetTurns();
   }
   setTodos({});
+}
+
+void Agent::forgetTurns() {
+  m_turns.clear();
+  m_planned = false;
+  m_originals.clear();
+  m_untracked.clear();
 }
 
 void Agent::loadConversation(const Messages& messages) {
@@ -199,10 +203,7 @@ void Agent::loadConversation(const Messages& messages) {
     QMutexLocker lock(&m_mutex);
     m_history = Messages{systemMessage()} + repairHistory(messages);
     m_measured.reset();
-    m_turns.clear();
-    m_planned = false;
-    m_originals.clear();
-    m_untracked.clear();
+    forgetTurns();
   }
   setTodos(todosFromHistory(this->messages()));
   emitContext();

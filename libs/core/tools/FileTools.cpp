@@ -387,13 +387,7 @@ ToolDef writeFileTool() {
   tool.run = [](const QJsonObject& input, const ToolContext& ctx) {
     QMutexLocker lock(&fileChanges());
     const WritePlan plan = planWrite(input, ctx);
-    if (ctx.beforeWrite) {
-      ctx.beforeWrite(plan.file);
-    }
-    ctx.sandboxOrNone()->writeBytes(plan.file, plan.content, ctx.cwd);
-    if (ctx.afterWrite) {
-      ctx.afterWrite(plan.file, plan.content);
-    }
+    ctx.writeFile(plan.file, plan.content);
     const DiffStats stats = diffStats(plan.diff);
     const QString verb = plan.created ? "Created" : "Wrote";
     const QString endings = plan.crlf ? QString(", keeping its \\r\\n line endings") : QString();
@@ -443,13 +437,7 @@ ToolDef editFileTool() {
     } catch (const SmithError& error) {
       return ToolResult::error(error.message());
     }
-    if (ctx.beforeWrite) {
-      ctx.beforeWrite(plan.file);
-    }
-    ctx.sandboxOrNone()->writeBytes(plan.file, plan.content, ctx.cwd);
-    if (ctx.afterWrite) {
-      ctx.afterWrite(plan.file, plan.content);
-    }
+    ctx.writeFile(plan.file, plan.content);
     const DiffStats stats = diffStats(plan.diff);
     const QString times = plan.replaced == 1 ? QString("1 occurrence") : QString("%1 occurrences").arg(plan.replaced);
     const QString done = QString("Replaced %1 in %2 (+%3 -%4 lines).").arg(times, input.value("path").toString(), QString::number(stats.added), QString::number(stats.removed));

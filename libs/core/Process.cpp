@@ -22,6 +22,10 @@ QString which(const QString& name) {
   return QStandardPaths::findExecutable(name);
 }
 
+QString shellQuote(const QString& text) {
+  return "'" + QString(text).replace("'", "'\\''") + "'";
+}
+
 ProcessResult runProcess(const SpawnSpec& spec, const RunOptions& options) {
   ProcessResult result;
   SessionProcess process;

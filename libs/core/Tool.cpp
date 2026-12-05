@@ -15,6 +15,16 @@ std::shared_ptr<Sandbox> ToolContext::sandboxOrNone() const {
   return sandbox ? sandbox : Sandbox::none();
 }
 
+void ToolContext::writeFile(const QString& file, const QByteArray& content) const {
+  if (beforeWrite) {
+    beforeWrite(file);
+  }
+  sandboxOrNone()->writeBytes(file, content, cwd);
+  if (afterWrite) {
+    afterWrite(file, content);
+  }
+}
+
 QString plural(int count, const QString& singular, const QString& pluralForm) {
   const QString word = count == 1 ? singular : (pluralForm.isEmpty() ? singular + "s" : pluralForm);
   return QString("%1 %2").arg(count).arg(word);

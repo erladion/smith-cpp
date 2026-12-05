@@ -161,36 +161,4 @@ QJsonObject overlay(const QJsonObject& base, const QJsonObject& over) {
   return out;
 }
 
-std::optional<QString> optString(const QJsonObject& object, const QString& key) {
-  const QJsonValue value = object.value(key);
-  if (!value.isString()) {
-    return std::nullopt;
-  }
-  return value.toString();
-}
-
-std::optional<int> optInt(const QJsonObject& object, const QString& key) {
-  const QJsonValue value = object.value(key);
-  if (!value.isDouble()) {
-    return std::nullopt;
-  }
-  return value.toInt();
-}
-
-std::optional<double> optNumber(const QJsonObject& object, const QString& key) {
-  const QJsonValue value = object.value(key);
-  if (!value.isDouble()) {
-    return std::nullopt;
-  }
-  return value.toDouble();
-}
-
-std::optional<bool> optBool(const QJsonObject& object, const QString& key) {
-  const QJsonValue value = object.value(key);
-  if (!value.isBool()) {
-    return std::nullopt;
-  }
-  return value.toBool();
-}
-
 } // namespace Smith::Json

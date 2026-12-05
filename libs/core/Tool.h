@@ -35,6 +35,8 @@ struct ToolContext {
 
   // The sandbox, or a "none" sandbox when there is no sandbox.
   std::shared_ptr<Sandbox> sandboxOrNone() const;
+  // Writes a file where commands could, between beforeWrite and afterWrite.
+  void writeFile(const QString& file, const QByteArray& content) const;
 };
 
 struct ToolResult {

@@ -211,13 +211,10 @@ std::shared_ptr<Runtime> Runtime::start(const LaunchOptions& options, const Canc
   if (sandboxName != "bwrap" && sandboxName != "container" && sandboxName != "off") {
     throw SmithError("--sandbox must be bwrap, container or off");
   }
-  SandboxOptions sandboxOptions;
+  // The config's, but for what the flags choose.
+  SandboxOptions sandboxOptions = config.sandbox;
   sandboxOptions.type = sandboxName == "container" ? SandboxType::Container : sandboxName == "off" ? SandboxType::Off : SandboxType::Bwrap;
   sandboxOptions.network = options.network || config.sandbox.network;
-  sandboxOptions.env = config.sandbox.env;
-  sandboxOptions.limits = config.sandbox.limits;
-  sandboxOptions.home = config.sandbox.home;
-  sandboxOptions.container = config.sandbox.container;
   runtime->m_pSandbox = Sandbox::create(sandboxOptions);
 
   // Commands the agent runs in the background; they're stopped when Smith exits.

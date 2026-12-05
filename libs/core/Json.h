@@ -27,9 +27,4 @@ QStringList jsonKeyOrder(const QString& text, const QStringList& path);
 // merged one level deep, so e.g. two sets of chat_template_kwargs combine.
 QJsonObject overlay(const QJsonObject& base, const QJsonObject& over);
 
-std::optional<QString> optString(const QJsonObject& object, const QString& key);
-std::optional<int> optInt(const QJsonObject& object, const QString& key);
-std::optional<double> optNumber(const QJsonObject& object, const QString& key);
-std::optional<bool> optBool(const QJsonObject& object, const QString& key);
-
 } // namespace Smith::Json

@@ -142,13 +142,8 @@ std::optional<Worktree> WorktreeCommands::find(const QString& task) {
     m_app.print(Entry::notice(NoticeLevel::Error, errorMessage(error)));
     return std::nullopt;
   }
-  for (const Worktree& worktree : worktrees) {
-    if (worktree.main) {
-      continue;
-    }
-    if (task.isEmpty() ? isCurrent(worktree) : worktree.task == task) {
-      return worktree;
-    }
+  if (const std::optional<Worktree> found = findTaskWorktree(worktrees, task, m_app.project().cwd)) {
+    return found;
   }
   m_app.print(Entry::notice(NoticeLevel::Error, task.isEmpty()
                                                     ? QString("You're not in a task worktree: name the task (e.g. /land fix-login), or pick one in /worktrees.")
@@ -157,12 +152,11 @@ std::optional<Worktree> WorktreeCommands::find(const QString& task) {
 }
 
 bool WorktreeCommands::isCurrent(const Worktree& worktree) const {
-  const QString cwd = realPath(m_app.project().cwd);
-  return cwd == worktree.path || cwd.startsWith(worktree.path + "/");
+  return isCurrentWorktree(worktree, m_app.project().cwd);
 }
 
 bool WorktreeCommands::refuseIfOpenElsewhere(const Worktree& worktree) {
-  if (worktree.openBy == 0 || worktree.openBy == QCoreApplication::applicationPid()) {
+  if (!openElsewhere(worktree)) {
     return false;
   }
   m_app.print(Entry::notice(NoticeLevel::Error, QString("%1 is open in another Smith (pid %2), where the agent may still be working. Do it from "
@@ -186,19 +180,11 @@ void WorktreeCommands::startLanding(const Worktree& worktree) {
   const QString request = isCurrent(worktree) ? firstRequest(m_app.agent()->messages()) : QString();
   const std::shared_ptr<Agent> agent = m_app.agent();
   m_app.withActivity("Reading the changes…", [this, worktree, request, agent]() -> std::function<void()> {
-    auto landing = std::make_shared<Landing>();
-    landing->worktree = worktree;
-    landing->changes = worktreeChanges(worktree);
-    landing->mainPath = mainCheckout(worktree.path);
-    landing->target = currentBranch(landing->mainPath);
-    if (!landing->changes.files.isEmpty()) {
-      landing->message = suggestCommitMessage(agent, worktree, landing->changes, request, makeCancel());
-    }
+    const auto landing = std::make_shared<LandingPlan>(planLanding(worktree, agent, request));
     return [this, landing]() {
       const WorktreeChanges& changes = landing->changes;
       if (changes.isEmpty()) {
-        m_app.print(Entry::notice(NoticeLevel::Info, QString("Nothing to land: %1 has no changes, and %2 has all its commits.")
-                                                         .arg(landing->worktree.branch, landing->target.isEmpty() ? "your checkout" : landing->target)));
+        m_app.print(Entry::notice(NoticeLevel::Info, nothingToLand(*landing)));
         return;
       }
       QStringList lines{QString("%1: %2").arg(landing->worktree.branch, changeSummary(changes))};
@@ -222,7 +208,7 @@ void WorktreeCommands::startLanding(const Worktree& worktree) {
   });
 }
 
-void WorktreeCommands::chooseLanding(const std::shared_ptr<Landing>& landing) {
+void WorktreeCommands::chooseLanding(const std::shared_ptr<LandingPlan>& landing) {
   const QString branch = landing->worktree.branch;
   const QString target = landing->target;
   const bool uncommitted = !landing->changes.files.isEmpty();
@@ -258,7 +244,7 @@ void WorktreeCommands::chooseLanding(const std::shared_ptr<Landing>& landing) {
   });
 }
 
-void WorktreeCommands::askMessage(const std::shared_ptr<Landing>& landing, LandMode mode) {
+void WorktreeCommands::askMessage(const std::shared_ptr<LandingPlan>& landing, LandMode mode) {
   m_app.promptText("Commit message for " + landing->worktree.branch, landing->message, [this, landing, mode](const QString& message) {
     if (message.trimmed().isEmpty()) {
       m_app.print(Entry::notice(NoticeLevel::Warn, "The commit needs a message."));
@@ -269,7 +255,7 @@ void WorktreeCommands::askMessage(const std::shared_ptr<Landing>& landing, LandM
   });
 }
 
-void WorktreeCommands::finishLanding(const std::shared_ptr<Landing>& landing, LandMode mode, const QString& message) {
+void WorktreeCommands::finishLanding(const std::shared_ptr<LandingPlan>& landing, LandMode mode, const QString& message) {
   m_app.withActivity("Landing…", [this, landing, mode, message]() -> std::function<void()> {
     const LandResult result = landWorktree(landing->worktree, message, mode);
     return [this, landing, mode, result]() {

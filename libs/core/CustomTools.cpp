@@ -23,10 +23,6 @@ constexpr int MAX_TIMEOUT_MS = 600000;
 // The arguments travel in the command line, where one argument has a size limit (128 kB on Linux).
 constexpr int MAX_INPUT_BYTES = 100000;
 
-QString shellQuote(const QString& text) {
-  return "'" + QString(text).replace("'", "'\\''") + "'";
-}
-
 QStringList toolFolders(const QString& root) {
   QStringList names = QDir(root).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden);
   std::sort(names.begin(), names.end(), [](const QString& a, const QString& b) { return QString::localeAwareCompare(a, b) < 0; });

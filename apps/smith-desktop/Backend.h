@@ -279,13 +279,7 @@ private:
   // Listings finish in any order; only the newest one counts.
   int m_worktreesGeneration = 0;
   // What the land panel is landing.
-  struct Landing {
-    Worktree worktree;
-    WorktreeChanges changes;
-    QString mainPath;
-    QString target;
-  };
-  std::optional<Landing> m_landingState;
+  std::optional<LandingPlan> m_landingState;
   QVariantMap m_landing;
   bool m_closed = false;
 };

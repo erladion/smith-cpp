@@ -465,6 +465,41 @@ QString landingReport(const Worktree& worktree, LandMode mode, const LandResult&
   return lines.join('\n');
 }
 
+bool isCurrentWorktree(const Worktree& worktree, const QString& cwd) {
+  const QString real = realPath(cwd);
+  return real == worktree.path || real.startsWith(worktree.path + "/");
+}
+
+bool openElsewhere(const Worktree& worktree) {
+  return worktree.openBy != 0 && worktree.openBy != QCoreApplication::applicationPid();
+}
+
+std::optional<Worktree> findTaskWorktree(const QList<Worktree>& worktrees, const QString& task, const QString& cwd) {
+  for (const Worktree& worktree : worktrees) {
+    if (!worktree.main && (task.isEmpty() ? isCurrentWorktree(worktree, cwd) : worktree.task == task)) {
+      return worktree;
+    }
+  }
+  return std::nullopt;
+}
+
+LandingPlan planLanding(const Worktree& worktree, const std::shared_ptr<Agent>& agent, const QString& request) {
+  LandingPlan plan;
+  plan.worktree = worktree;
+  plan.changes = worktreeChanges(worktree);
+  plan.mainPath = mainCheckout(worktree.path);
+  plan.target = currentBranch(plan.mainPath);
+  if (!plan.changes.files.isEmpty()) {
+    plan.message = suggestCommitMessage(agent, worktree, plan.changes, request, makeCancel());
+  }
+  return plan;
+}
+
+QString nothingToLand(const LandingPlan& plan) {
+  return QString("Nothing to land: %1 has no changes, and %2 has all its commits.")
+      .arg(plan.worktree.branch, plan.target.isEmpty() ? QString("your checkout") : plan.target);
+}
+
 void markWorktreeOpen(const QString& checkout) {
   const std::optional<GitDirs> dirs = checkout.isEmpty() ? std::nullopt : gitDirs(checkout);
   if (!dirs || !dirs->linked) {
