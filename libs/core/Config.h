@@ -83,6 +83,8 @@ struct Config {
   SandboxConfig sandbox;
   // Whether changes to files that run outside the sandbox later always ask, and are reported.
   bool protectRunLater = true;
+  // Whether the model gets the commit tool.
+  bool commitTool = false;
   // What runs without asking, and what is refused: a tool's name, or "bash:<start of a command>".
   QStringList allow;
   QStringList deny;

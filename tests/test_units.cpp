@@ -558,6 +558,9 @@ void TestUnits::promptSaysWhereCommandsRun() {
   QVERIFY_MATCH(prompt, "Where commands run:\\n- Commands run in a test sandbox\\.");
   QVERIFY_MATCH(prompt, "find out how this project does it");
   QVERIFY_MATCH(prompt, "larger timeout_ms");
+  QVERIFY_NO_MATCH(prompt, "commit tool");
+  extras.commits = true;
+  QVERIFY_MATCH(buildSystemPrompt("/p", extras), "- Git: commit with the commit tool when the user asks you to");
 }
 
 void TestUnits::deleteAsksFirst() {

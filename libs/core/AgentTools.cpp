@@ -231,8 +231,7 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
       // The call itself will report the problem.
     }
   }
-  const QString warning = runLaterWarning(*tool, args);
-  const bool needsApproval = !tool->readOnly || !reason.isEmpty() || !warning.isEmpty();
+  QString warning = runLaterWarning(*tool, args);
   // Commands that would run with no sandbox are asked about every time.
   const bool unsandboxed = tool->sandboxed && !ctx.sandboxOrNone()->active();
   if (m_pAlwaysAllowed->denies(tool->name, args)) {
@@ -252,6 +251,16 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
                 "off to let you carry it out.",
                 summary, "denied");
   }
+  if (tool->check) {
+    try {
+      const ToolCheck checked = tool->check(args, ctx);
+      reason = QStringList{reason, checked.note}.join('\n').trimmed();
+      warning = QStringList{warning, checked.warning}.join('\n').trimmed();
+    } catch (const std::exception& error) {
+      return fail(errorMessage(error), summary, "error");
+    }
+  }
+  const bool needsApproval = !tool->readOnly || !reason.isEmpty() || !warning.isEmpty();
   approval = needsApproval ? "already allowed" : "not needed";
   if (needsApproval && (!m_pAlwaysAllowed->allows(tool->name, args, unsandboxed) || !warning.isEmpty())) {
     // Show the change in the prompt; a call that would fail anyway fails without asking.
@@ -384,8 +393,8 @@ ToolContext Agent::toolContext(const ToolDef& tool, const CancelPtr& cancel) {
       checkpoint = m_turns.last().checkpoint;
     }
   }
-  // Tools that change things without reporting what (bash) can't be undone.
-  if (checkpoint && !tool.readOnly && !tool.preview) {
+  // Tools that change things without reporting what (bash) can't be undone. A commit changes no files.
+  if (checkpoint && !tool.readOnly && !tool.preview && tool.name != COMMIT_TOOL) {
     checkpoint->addUntracked(tool.name);
   }
   ToolContext ctx;

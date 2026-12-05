@@ -65,6 +65,10 @@ Agent::Agent(AgentOptions options) : m_options(std::move(options)) {
   if (m_options.todos) {
     m_tools.append(createTodoTool([this](const TodoList& todos) { setTodos(todos); }));
   }
+  if (m_options.commits) {
+    m_tools.append(commitTool(CommitHooks{[this](const QString& file) { return originalOf(file); },
+                                          [this](const QStringList& files) { committed(files); }}));
+  }
   if (m_options.ask) {
     m_tools.append(askTool([this](const Question& question, const ToolContext& ctx) { return askUser(question, ctx.cancel); }));
   }
@@ -247,6 +251,39 @@ void Agent::absorb(const Checkpoint& checkpoint) {
     if (!m_untracked.contains(tool)) {
       m_untracked << tool;
     }
+  }
+}
+
+std::optional<Original> Agent::originalOf(const QString& file) const {
+  std::shared_ptr<Checkpoint> current;
+  {
+    QMutexLocker lock(&m_mutex);
+    if (m_originals.contains(file)) {
+      return Original{m_originals.value(file)};
+    }
+    if (!m_turns.isEmpty()) {
+      current = m_turns.last().checkpoint;
+    }
+  }
+  // The turn under way isn't absorbed yet.
+  if (current) {
+    const QMap<QString, Checkpoint::FileChange> files = current->files();
+    if (files.contains(file)) {
+      return Original{files.value(file).before};
+    }
+  }
+  return std::nullopt;
+}
+
+void Agent::committed(const QStringList& files) {
+  QMap<QString, std::optional<QByteArray>> now;
+  for (const QString& file : files) {
+    now.insert(file, readOrNull(file));
+  }
+  // Taking precedence over what the turn under way recorded, when it's absorbed.
+  QMutexLocker lock(&m_mutex);
+  for (auto it = now.begin(); it != now.end(); ++it) {
+    m_originals.insert(it.key(), it.value());
   }
 }
 

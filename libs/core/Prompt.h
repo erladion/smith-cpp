@@ -23,6 +23,8 @@ struct PromptExtras {
   QString worktreeBranch;
   // The task tool can hand out work (can_write), not only investigations.
   bool workers = false;
+  // The agent has the commit tool.
+  bool commits = false;
 };
 
 QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras = {});

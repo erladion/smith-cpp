@@ -369,7 +369,7 @@ Config loadConfig(const QString& file) {
   const QJsonObject root = json.toObject();
   Checker check;
   check.strict(root,
-               {"default", "maxSteps", "subagents", "toolLog", "theme", "codeStream", "showReasoning", "sandbox", "protectRunLater", "permissions", "loopDetection",
+               {"default", "maxSteps", "subagents", "toolLog", "theme", "codeStream", "showReasoning", "sandbox", "protectRunLater", "commitTool", "permissions", "loopDetection",
                 "compactAt", "models", "endpoints"},
                {});
 
@@ -390,6 +390,7 @@ Config loadConfig(const QString& file) {
   config.codeStream = check.boolean(root, "codeStream", {}).value_or(true);
   config.showReasoning = check.boolean(root, "showReasoning", {}).value_or(true);
   config.protectRunLater = check.boolean(root, "protectRunLater", {}).value_or(true);
+  config.commitTool = check.boolean(root, "commitTool", {}).value_or(false);
   if (const auto permissions = check.object(root, "permissions", {})) {
     check.strict(*permissions, {"allow", "deny"}, "permissions");
     config.allow = check.strings(*permissions, "allow", "permissions", true).value_or(QStringList());

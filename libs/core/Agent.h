@@ -110,6 +110,8 @@ struct AgentOptions {
   std::function<Answer(const Question&)> ask;
   // Gives the agent the todo_write tool.
   bool todos = true;
+  // Gives the agent the commit tool; only in a git repository.
+  bool commits = false;
   // Starts in plan mode (see Agent::setPlanning).
   bool planning = false;
   // Always ask before the file tools change a file that runs outside the sandbox later, and report other changes after each turn.
@@ -170,6 +172,9 @@ public:
 
   // Compares the files the agent changed with how they were before its first change. Reads them from disk.
   SessionChanges sessionChanges() const;
+  // The files (absolute) were committed as they are now: sessionChanges
+  // compares them with that from now on, and they count as unchanged.
+  void committed(const QStringList& files);
 
   // Runs one user turn, with pictures and files to show the model if any. Throws on API errors; interruption via `cancel` is not an error.
   void send(const QString& text, const CancelPtr& cancel, const QList<Image>& images = {}, const QList<AttachedFile>& files = {});
@@ -249,6 +254,8 @@ private:
   void reportRunLater(const QMap<QString, QString>& before);
   // Adds a turn's changes to what sessionChanges compares.
   void absorb(const Checkpoint& checkpoint);
+  // A file before the agent first changed it, as sessionChanges compares it; nullopt if it hasn't.
+  std::optional<Original> originalOf(const QString& file) const;
   // Whether a call would change something, which plan mode refuses.
   static bool changes(const ToolDef& tool, const QJsonObject& args);
   const ToolDef* findTool(const QString& name) const;

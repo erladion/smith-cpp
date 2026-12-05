@@ -147,7 +147,7 @@ private:
 };
 
 // Runs git in `dir` and returns its stdout; fails the test (by throwing) if git fails.
-inline QString git(const QString& dir, const QStringList& args) {
+inline QString gitIn(const QString& dir, const QStringList& args) {
   QProcess process;
   process.setWorkingDirectory(dir);
   process.start("git", args);
@@ -161,12 +161,12 @@ inline QString git(const QString& dir, const QStringList& args) {
 // A repository on "main" with one commit of `files` (path -> content).
 inline void makeRepo(const QString& dir, const QMap<QString, QString>& files) {
   QDir().mkpath(dir);
-  git(dir, {"init", "-q", "-b", "main"});
+  gitIn(dir, {"init", "-q", "-b", "main"});
   for (auto it = files.begin(); it != files.end(); ++it) {
     write(dir + "/" + it.key(), it.value());
   }
-  git(dir, {"add", "-A"});
-  git(dir, {"commit", "-q", "-m", "Start"});
+  gitIn(dir, {"add", "-A"});
+  gitIn(dir, {"commit", "-q", "-m", "Start"});
 }
 
 } // namespace TestUtil

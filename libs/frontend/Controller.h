@@ -136,9 +136,11 @@ public:
   // /review: the model reviews the uncommitted changes, or everything since
   // the branch left `ref`; it may read but not change anything meanwhile.
   void review(const QString& ref = {});
-  // /commit: commits everything uncommitted with `message`; without one, the
-  // model suggests one and it goes in the input box to edit.
-  void commit(const QString& message = {});
+  // /commit [message] [-- files]: commits the files named after "--", or
+  // else the uncommitted ones the agent changed this session, and nothing
+  // else. Without a message, the model suggests one, and it goes in the
+  // input box with the files, to edit.
+  void commit(const QString& arg = {});
   void stopJob(const QString& id);
 
   // ---- what the agent talks to ----

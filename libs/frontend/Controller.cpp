@@ -13,9 +13,13 @@
 #include "frontend/Runtime.h"
 #include "frontend/Worktrees.h"
 
+#include <QDir>
 #include <QFileInfo>
 #include <QLocale>
 #include <QRegularExpression>
+#include <QSet>
+
+#include <algorithm>
 
 namespace Smith {
 
@@ -34,6 +38,97 @@ const QString REVIEW_ASK =
     "the surrounding code where that helps; leave style alone unless it hurts clarity. For each problem give the file and line, what's "
     "wrong and what to change, the most serious first. If nothing needs changing, say so. This turn is a review: don't change files or "
     "run commands.";
+
+// "/commit <message> -- <files>": the message, and the files after the last " -- ".
+struct CommitArgs {
+  QString message;
+  QStringList files;
+  // There was a "--": the files are named, possibly none.
+  bool named = false;
+};
+
+// A path as /commit takes it: in double quotes when it has a space or a quote.
+QString quotePath(const QString& path) {
+  if (!path.isEmpty() && !path.contains(' ') && !path.contains('"')) {
+    return path;
+  }
+  return '"' + QString(path).replace('"', "\\\"") + '"';
+}
+
+QStringList splitPaths(const QString& text) {
+  QStringList paths;
+  QString current;
+  bool quoted = false;
+  bool started = false;
+  for (int i = 0; i < text.size(); i++) {
+    const QChar c = text[i];
+    if (quoted) {
+      if (c == '\\' && i + 1 < text.size() && text[i + 1] == '"') {
+        current += '"';
+        i++;
+      } else if (c == '"') {
+        quoted = false;
+      } else {
+        current += c;
+      }
+    } else if (c == '"') {
+      quoted = true;
+      started = true;
+    } else if (c.isSpace()) {
+      if (started) {
+        paths << current;
+        current.clear();
+        started = false;
+      }
+    } else {
+      current += c;
+      started = true;
+    }
+  }
+  if (started) {
+    paths << current;
+  }
+  return paths;
+}
+
+CommitArgs parseCommitArgs(const QString& arg) {
+  const QString text = arg.trimmed();
+  CommitArgs args;
+  int split = -1;
+  int skip = 0;
+  if (text == "--" || text.startsWith("-- ")) {
+    split = 0;
+    skip = 2;
+  } else if ((split = int(text.lastIndexOf(" -- "))) >= 0) {
+    skip = 4;
+  } else if (text.endsWith(" --")) {
+    split = int(text.size()) - 3;
+    skip = 3;
+  }
+  if (split < 0) {
+    args.message = text;
+    return args;
+  }
+  args.named = true;
+  args.message = text.left(split).trimmed();
+  args.files = splitPaths(text.mid(split + skip));
+  return args;
+}
+
+// The uncommitted files among `all` the agent changed this session (paths relative to the repository's top).
+QStringList changedBySession(const std::shared_ptr<Agent>& agent, const QString& top, const WorktreeChanges& all) {
+  QSet<QString> changed;
+  for (const ChangedFile& file : agent->sessionChanges().files) {
+    changed.insert(QDir(top).relativeFilePath(file.file));
+  }
+  QStringList files;
+  for (const FileChange& file : all.files) {
+    if (changed.contains(file.path)) {
+      files << file.path;
+    }
+  }
+  return files;
+}
 
 QStringList fileLines(const WorktreeChanges& changes) {
   QStringList lines;
@@ -545,42 +640,93 @@ void Controller::review(const QString& ref) {
   });
 }
 
-void Controller::commit(const QString& message) {
+void Controller::commit(const QString& arg) {
   if (busy()) {
     return;
   }
+  const CommitArgs args = parseCommitArgs(arg);
   const QString cwd = m_project.cwd;
-  if (!message.trimmed().isEmpty()) {
-    runTask("Committing…", [this, cwd, message]() -> std::function<void()> {
-      const QString commit = commitAll(cwd, message);
-      const QString branch = currentBranch(cwd);
-      return [this, commit, branch, message]() {
+  const std::shared_ptr<Agent> agent = m_pAgent;
+  if (args.named && args.files.isEmpty()) {
+    notice(NoticeLevel::Error, "Name the files to commit after --.");
+    return;
+  }
+  if (!args.message.isEmpty()) {
+    runTask("Committing…", [this, cwd, agent, args]() -> std::function<void()> {
+      const QString top = gitTop(cwd);
+      const QStringList files = args.named ? args.files : changedBySession(agent, top, changesSince(top, "HEAD"));
+      if (files.isEmpty()) {
+        throw SmithError("The agent hasn't changed any uncommitted files in this session, so name the ones to commit: /commit <message> -- "
+                         "<files>. /commit alone lists what's uncommitted.");
+      }
+      const QString commit = commitFiles(top, args.message, files);
+      QStringList absolute;
+      for (const QString& file : files) {
+        absolute << QDir::cleanPath(top + "/" + file);
+      }
+      agent->committed(absolute);
+      const QString branch = currentBranch(top);
+      return [this, commit, branch, args, files]() {
         const QString land = branch.startsWith(TASK_BRANCH_PREFIX) ? QString(" /land brings it to your branch.") : QString();
-        notice(NoticeLevel::Info, QString("Committed %1%2: %3.%4")
-                                      .arg(commit, branch.isEmpty() ? QString() : " on " + branch, message.trimmed(), land));
+        notice(NoticeLevel::Info, QString("Committed %1%2: %3 (%4).%5\n%6")
+                                      .arg(commit, branch.isEmpty() ? QString() : " on " + branch, args.message, plural(int(files.size()), "file"), land,
+                                           "  " + files.join("\n  ")));
         Q_EMIT sessionsChanged();
       };
     });
     return;
   }
-  // The model suggests a message, which goes in the input box to edit.
-  const std::shared_ptr<Agent> agent = m_pAgent;
+  // The model suggests a message; it goes in the input box with the files, to edit.
   const QString request = firstRequest(agent->messages());
   const CancelPtr closing = m_turns.closing();
-  runTask("Reading the changes…", [this, cwd, agent, request, closing]() -> std::function<void()> {
-    const Worktree checkout{cwd, currentBranch(cwd), {}, false, {}, 0};
-    const WorktreeChanges changes = changesSince(cwd, "HEAD");
+  runTask("Reading the changes…", [this, cwd, agent, args, request, closing]() -> std::function<void()> {
+    const QString top = gitTop(cwd);
+    const WorktreeChanges all = changesSince(top, "HEAD");
+    QStringList chosen = args.named ? args.files : changedBySession(agent, top, all);
+    // Nothing of the agent's: everything uncommitted, for the user to pick from.
+    const bool everything = !args.named && chosen.isEmpty();
+    if (everything) {
+      for (const FileChange& file : all.files) {
+        chosen << file.path;
+      }
+    }
+    const WorktreeChanges changes = chosen.isEmpty() ? WorktreeChanges{} : changesSince(top, "HEAD", chosen);
+    QStringList unchanged;
+    for (const QString& file : chosen) {
+      if (std::none_of(changes.files.begin(), changes.files.end(), [&](const FileChange& change) { return change.path == QDir::cleanPath(file); })) {
+        unchanged << file;
+      }
+    }
+    if (!unchanged.isEmpty()) {
+      throw SmithError(QString("Nothing to commit in %1: no changes since the last commit.").arg(unchanged.join(", ")));
+    }
+    QStringList left;
+    for (const FileChange& file : all.files) {
+      if (!chosen.contains(file.path)) {
+        left << file.path;
+      }
+    }
+    const Worktree checkout{top, currentBranch(top), {}, false, {}, 0};
     const QString suggested = changes.files.isEmpty() ? QString() : suggestCommitMessage(agent, checkout, changes, request, closing);
-    return [this, changes, suggested, checkout]() {
+    return [this, changes, chosen, left, everything, suggested, checkout]() {
       if (changes.files.isEmpty()) {
         notice(NoticeLevel::Info, "Nothing to commit: there are no uncommitted changes.");
         return;
       }
-      const QString where = checkout.branch.isEmpty() ? QString() : " on " + checkout.branch;
-      notice(NoticeLevel::Info, QString("To commit%1: %2\n%3\nThe message is in the input box: edit it, then press enter to commit "
-                                        "everything above.")
-                                    .arg(where, changeSummary(changes), fileLines(changes).join('\n')));
-      Q_EMIT inputRestored("/commit " + suggested);
+      QString text = QString("To commit%1: %2\n%3")
+                         .arg(checkout.branch.isEmpty() ? QString() : " on " + checkout.branch, changeSummary(changes), fileLines(changes).join('\n'));
+      if (everything) {
+        text += "\nThe agent hasn't changed any of these in this session, so that's everything uncommitted: take out what isn't for this commit.";
+      } else if (!left.isEmpty()) {
+        text += QString("\nLeft out, as the agent didn't change them in this session: %1. Add any after -- to commit them too.").arg(left.join(", "));
+      }
+      text += "\nThe command is in the input box: edit the message, or the files after --, then press enter.";
+      notice(NoticeLevel::Info, text);
+      QStringList quoted;
+      for (const QString& file : chosen) {
+        quoted << quotePath(file);
+      }
+      Q_EMIT inputRestored(QString("/commit %1 -- %2").arg(suggested, quoted.join(' ')));
     };
   });
 }

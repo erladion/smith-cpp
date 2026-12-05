@@ -90,6 +90,7 @@ private Q_SLOTS:
   void rainStripIsEndless();
   void rainTakesTheThemesColors();
   void codeStreamScrolls();
+  void approvalShowsANoteOfSeveralLines();
   void statusLineHasCodeStream();
 
   // todos and questions
@@ -746,6 +747,42 @@ void TestUi::rainTakesTheThemesColors() {
   QCOMPARE(colors, QSet<int>({int(Color::Blue), int(Color::White)}));
   setPalette({});
   setColorDepth(detectColorDepth());
+}
+
+void TestUi::approvalShowsANoteOfSeveralLines() {
+  ApprovalRequest request;
+  request.tool = "commit";
+  request.summary = "\"Fix the login\": login.ts, notes.md";
+  request.note = "Commits these files as they are now, and nothing else (2 files, +2 −1):\n  M login.ts +1 −1\n  A notes.md +1 −0";
+  request.warning = "notes.md: the agent's file tools haven't changed it in this session; a shell command did, or someone else.";
+  QStringList rows;
+  for (const Line& line : Ui::approvalBox(request, 80, 40)) {
+    QString row;
+    for (const Span& span : line) {
+      row += span.text;
+    }
+    rows << row;
+  }
+  const QString shown = rows.join('\n');
+  QVERIFY_MATCH(shown, "Commits these files as they are now, and nothing else \\(2 files, \\+2 −1\\): *│\n│   M login\\.ts \\+1 −1 *│\n│   A notes\\.md");
+  QVERIFY_MATCH(shown, "⚠ notes\\.md: the agent's file tools");
+
+  // A long list stops partway.
+  QStringList lines{"Commits these files:"};
+  for (int i = 0; i < 40; i++) {
+    lines << QString("  M file%1.ts +1 −1").arg(i);
+  }
+  request.note = lines.join('\n');
+  QStringList longRows;
+  for (const Line& line : Ui::approvalBox(request, 80, 40)) {
+    QString row;
+    for (const Span& span : line) {
+      row += span.text;
+    }
+    longRows << row;
+  }
+  QVERIFY_MATCH(longRows.join('\n'), "file18\\.ts.*\n.*… 21 more lines");
+  QVERIFY_NO_MATCH(longRows.join('\n'), "file19\\.ts");
 }
 
 void TestUi::codeStreamScrolls() {

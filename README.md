@@ -94,7 +94,7 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/plan [on\|off]` | Switch [plan mode](#plan-mode): the agent reads and plans, but changes nothing until you switch it off. |
 | `/diff` | Show what the agent changed in files this session, file by file, with the whole diff of each. |
 | `/review [branch]` | The model reviews your uncommitted changes, or with a branch, everything since this branch left it (committed or not). It can read the code around the changes but can't change anything during the review. |
-| `/commit [message]` | Commit everything uncommitted, as you. Without a message, it lists the changes and puts `/commit <message>` in the input box, with a message the model wrote in the style of the repository's recent commits: edit it, then press enter. |
+| `/commit [message] [-- files]` | Commit the files the agent changed in this session, or the ones named after `--`, as you; nothing else (see [Committing](#committing)). Without a message, it lists them and puts `/commit <message> -- <files>` in the input box, with a message the model wrote in the style of the repository's recent commits: edit it, then press enter. |
 | `/undo` | Undo the last turn: restore the files it changed, and edit your message again. |
 | `/compact` | Summarize the conversation now, to free context. Smith also does this on its own when the context fills. |
 | `/worktree <task>` | Give a task its own worktree: the agent works on a `smith/<task>` branch beside your checkout. |
@@ -159,6 +159,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `theme` | `"matrix"` | The [theme](#themes): `"matrix"`, `"plain"`, `"light"` or one of yours. A theme picked with `/theme` takes precedence. |
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
 | `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. `/thinking` switches it, and what it picks is used from then on. |
+| `commitTool` | `false` | Give the model the `commit` tool (see [Committing](#committing)). |
 | `protectRunLater` | `true` | Changes to files that run outside the sandbox later always ask, and are reported (see [Files that run later](#files-that-run-later)). |
 | `permissions.allow` | `[]` | What runs without asking: a tool's name, or `"bash:<start of a command>"`. |
 | `permissions.deny` | `[]` | What is always refused, in the same form. |
@@ -338,6 +339,7 @@ These are the tools the model gets:
 | `todo_write` | Keep the checklist the model plans with. | No. |
 | `ask_user` | Ask you a question with choices. | It is the question. |
 | `skill` | Load a skill's instructions. | No. |
+| `commit` | Commit the files it names, and nothing else. Only with `commitTool` on (see [Committing](#committing)). | Yes, with the files. |
 | `task` | Hand a piece of work to a sub-agent. With `can_write`, the sub-agent can change files too; its changes ask through the main agent. | No. |
 
 ### Adding your own tools
@@ -486,7 +488,9 @@ By default every shell command, and the file tools, run under bubblewrap:
 - `/tmp` is the session's own, kept between commands. `write_file` and `edit_file` can write
   scratch files there too; those aren't part of `/undo`.
 - The network is off until you turn it on (`--network`, `/network on`, or `sandbox.network`).
-- The project's `.git` folder is read-only, so the agent can look at history but not commit.
+- The project's `.git` folder is read-only, so the agent can look at history but not commit
+  from the shell. Git runs hooks and programs named in `.git` on your machine, outside the
+  sandbox; with `.git` writable, the agent could plant one.
 - `sandbox.limits` caps memory, processes and CPU per command, through `systemd-run` (or
   `prlimit` for processes only).
 
@@ -512,6 +516,29 @@ command changed.
 `/undo` restores every file the last turn changed with the file tools and puts your message back
 in the input box. Files that changed again since then are left alone, and changes made by shell
 commands can't be undone; Smith says which.
+
+### Committing
+
+Smith commits only the files you or the model name, as they are, so whatever else you have
+uncommitted stays out of it: what you staged stays staged, and the rest stays as it is.
+
+- `/commit` lists the uncommitted files the agent changed in this session and puts
+  `/commit <message> -- <files>` in the input box, with a message the model suggests. Edit the
+  message or the files, then press enter. Other uncommitted files are named as left out. When
+  the agent hasn't changed any, it offers everything uncommitted for you to take out what isn't
+  for this commit. A file with a space in its name goes in double quotes.
+- `/commit <message>` commits the agent's files straight away; `/commit <message> -- <files>`
+  the ones you name.
+- With `"commitTool": true` in the config, the model gets a `commit` tool and is told to commit
+  when you ask it to, or when a piece of work you asked for is finished. It names the files;
+  the approval shows them with their changes. It always asks, even if `permissions.allow` lists
+  `commit`, when a file has changes of yours too: it already had uncommitted changes when the
+  agent first changed it, or the agent's file tools didn't change it at all (a command did, or
+  you did). A file is committed whole, so your changes in it would go in too. It isn't offered in
+  a task worktree, whose work is landed with `/land`.
+
+Smith runs these commits on your machine, as you, with git's hooks turned off: a hook can be a
+file in the project, which the agent could have changed.
 
 ## Good to know
 
@@ -734,6 +761,7 @@ libs/core/                the agent, no UI. Agent.* is the loop and its turns; A
   Sandbox.*               bubblewrap and "no sandbox"; ContainerSandbox.* for podman/docker
   Permissions.*           allow and deny rules
   Process.*, Jobs.*       QProcess runs in their own process group; background jobs
+  Git.*                   Smith's own git work: changes, commits of named files
   Tool.*, CustomTools.*   tool definitions, JSON Schema validation, output truncation; tool.json tools
   tools/                  the built-in tools
   ...                     think-tag parser, diff (Myers), undo checkpoints, run-later files,

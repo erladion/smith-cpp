@@ -351,9 +351,9 @@ void TestDesktop::landsATaskWorktree() {
   }
   IsolatedGit isolated;
   const QString repo = m_pHome->file("hello-app");
-  git(repo, {"init", "-q", "-b", "main"});
-  git(repo, {"add", "-A"});
-  git(repo, {"commit", "-q", "-m", "Start"});
+  gitIn(repo, {"init", "-q", "-b", "main"});
+  gitIn(repo, {"add", "-A"});
+  gitIn(repo, {"commit", "-q", "-m", "Start"});
   // Your own work in progress, which landing must leave alone.
   write(repo + "/NOTES.md", "my own work\n");
   m_pBackend->refreshWorktrees();
@@ -386,7 +386,7 @@ void TestDesktop::landsATaskWorktree() {
 
   QMetaObject::invokeMethod(root()->findChild<QObject*>("cherryPick"), "clicked");
   QTRY_COMPARE_WITH_TIMEOUT(m_pBackend->landing().value("stage").toString(), QString("landed"), 15000);
-  QCOMPARE(git(repo, {"log", "-1", "--format=%s"}).trimmed(), QString("Shout the greeting"));
+  QCOMPARE(gitIn(repo, {"log", "-1", "--format=%s"}).trimmed(), QString("Shout the greeting"));
   QVERIFY(TestUtil::read(repo + "/greet.py").contains("HELLO"));
   QCOMPARE(TestUtil::read(repo + "/NOTES.md"), QString("my own work\n"));
   shot("11-landed");
@@ -398,7 +398,7 @@ void TestDesktop::landsATaskWorktree() {
   QTRY_COMPARE(m_pBackend->worktrees().size(), 1);
   QVERIFY(m_pBackend->landing().isEmpty());
   QTRY_VERIFY(!panel->property("visible").toBool());
-  QVERIFY(git(repo, {"branch", "--list", "smith/shout"}).trimmed().isEmpty());
+  QVERIFY(gitIn(repo, {"branch", "--list", "smith/shout"}).trimmed().isEmpty());
   QVERIFY2(g_qmlWarnings.isEmpty(), qPrintable(g_qmlWarnings.join('\n')));
   shot("12-removed");
 }

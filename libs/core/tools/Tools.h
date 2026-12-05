@@ -67,4 +67,25 @@ inline const QString BASH_TOOL = QStringLiteral("bash");
 
 ToolDef askTool(std::function<Answer(const Question&, const ToolContext&)> ask);
 
+inline const QString COMMIT_TOOL = QStringLiteral("commit");
+
+// A file as it was before the agent first changed it; no content: it didn't exist.
+struct Original {
+  std::optional<QByteArray> content;
+};
+
+// What the commit tool needs from the agent. Files are absolute paths.
+struct CommitHooks {
+  // The file before the agent's file tools first changed it this session; nullopt if they haven't.
+  std::function<std::optional<Original>(const QString& file)> original;
+  // The files were committed as they are now.
+  std::function<void(const QStringList& files)> committed;
+};
+
+// The `commit` tool: commits the files the model names, and only those, on
+// the user's machine (the sandbox's .git is read-only). The approval prompt
+// lists them, and always asks about one the agent didn't change itself or
+// that already had changes of the user's.
+ToolDef commitTool(CommitHooks hooks);
+
 } // namespace Smith

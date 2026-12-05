@@ -371,6 +371,8 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   extras.sandbox = m_pSandbox->promptNotes(project.cwd);
   extras.worktreeBranch = project.worktreeBranch;
   extras.workers = m_config.subagents;
+  // Not in a task worktree: its work is landed from the main checkout.
+  extras.commits = m_config.commitTool && project.worktreeBranch.isEmpty() && !findRepoRoot(project.cwd).isEmpty();
   PromptExtras subagentExtras;
   subagentExtras.instructions = project.instructions;
   subagentExtras.skills = project.skills;
@@ -406,6 +408,7 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
     }
   };
   options.protectRunLater = m_config.protectRunLater;
+  options.commits = extras.commits;
   if (m_pToolLog) {
     options.onToolRun = [log = m_pToolLog](const ToolRun& run) { log->write(run); };
   }

@@ -30,7 +30,15 @@ QList<Line> approvalBox(const ApprovalRequest& request, int width, int rows) {
   const QList<Line> summary = wrap(Line{Span{request.summary, {}}}, width - 4);
   content.append(summary.mid(0, 12));
   if (!request.note.isEmpty()) {
-    content.append(Line{Span{request.note, fg(Color::Yellow)}});
+    const QStringList lines = request.note.split('\n');
+    for (int i = 0; i < lines.size(); i++) {
+      // Room for the rest of the box; the commit tool's file list can be long.
+      if (i == 20 && lines.size() > 21) {
+        content.append(Line{Span{QString("… %1 more lines").arg(lines.size() - i), DIM}});
+        break;
+      }
+      content.append(wrap(Line{Span{lines[i], fg(Color::Yellow)}}, width - 4));
+    }
   }
   if (!request.warning.isEmpty()) {
     for (const QString& line : request.warning.split('\n')) {

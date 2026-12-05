@@ -186,8 +186,8 @@ void TestSandbox::gitWorksReadOnlyInWorktree() {
 
   const QString committed = sh(sandbox, task.path, "git add -A; git commit -qm sneaky; git stash; echo end").content;
   QVERIFY_MATCH(committed, "Read-only file system");
-  QCOMPARE(git(main, {"log", "--all", "--format=%s"}).trimmed(), QString("Start"));
-  QVERIFY(git(task.path, {"status", "--porcelain"}).contains(" M login.ts"));
+  QCOMPARE(gitIn(main, {"log", "--all", "--format=%s"}).trimmed(), QString("Start"));
+  QVERIFY(gitIn(task.path, {"status", "--porcelain"}).contains(" M login.ts"));
 }
 
 void TestSandbox::secretsInEnvironmentStayOut() {

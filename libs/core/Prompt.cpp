@@ -78,6 +78,10 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
                                : QString("\n- Git: this is a worktree made for this task, on the branch %1. Leave your changes uncommitted: the user "
                                          "reviews them and lands them on their own branch.")
                                      .arg(extras.worktreeBranch);
+  const QString commits = !extras.commits ? QString()
+                          : "\n- Git: commit with the commit tool when the user asks you to, or once a piece of work they asked for is finished and "
+                            "checked; never halfway through. Name exactly the files you changed for it: they're committed and nothing else, so "
+                            "the user's own uncommitted changes stay out. Don't commit with git in the shell.";
   const QString workers = extras.workers ? "\n- A task call with can_write hands a sub-agent a piece of work to do, not only to look into: use it for parts of a "
                                            "larger job that stand on their own. Say exactly which files are its to change, and never give two "
                                            "sub-agents running at once the same files. Check what comes back before you build on it."
@@ -115,7 +119,7 @@ QString buildSystemPrompt(const QString& cwd, const PromptExtras& extras) {
              "adjust your plan.\n"
              "- When the task is done, reply with a short summary of what you did. The terminal renders basic Markdown (bold, italics, inline "
              "code, lists, headings, fenced code blocks) but not tables or images.")
-             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask, worktree, workers) +
+             .arg(cwd, platform(), fastToolsLine(extras.fastTools), ask, worktree + commits, workers) +
          sandboxSection(extras.sandbox) + contextSections(extras);
 }
 

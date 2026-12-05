@@ -31,7 +31,8 @@ private Q_SLOTS:
   void againStartsOverWithTheFirstMessage();
   void renamesOtherSessions();
   void reviewsWithoutChangingAnything();
-  void commitsWithASuggestedMessage();
+  void commitsOnlyTheAgentsFiles();
+  void commitToolSaysWhatItCommits();
 
 private:
   // What the controller reported, in order.
@@ -54,6 +55,10 @@ private:
   Seen m_seen;
   QStringList m_started;
   QStringList m_renamed;
+  // For agents made after they're set: the commit tool, and approvals answered here instead of by the user.
+  bool m_commits = false;
+  QList<ApprovalRequest> m_approvals;
+  bool m_allowAll = false;
 };
 
 #ifndef Q_MOC_RUN
@@ -69,6 +74,9 @@ void TestController::init() {
   m_seen = {};
   m_started.clear();
   m_renamed.clear();
+  m_commits = false;
+  m_approvals.clear();
+  m_allowAll = false;
   make();
 }
 
@@ -81,7 +89,7 @@ void TestController::make(const QString& folder) {
   ControllerOptions options;
   const ServerPtr server = std::make_shared<Server>(m_pFake->baseUrl(), "x");
   const QString cwd = folder.isEmpty() ? m_pDir->path() : folder;
-  options.createAgent = [server, cwd](const AgentHooks& hooks, const std::optional<AgentSettings>&) {
+  options.createAgent = [this, server, cwd](const AgentHooks& hooks, const std::optional<AgentSettings>&) {
     AgentOptions agent;
     agent.server = server;
     agent.model = "fake";
@@ -90,7 +98,14 @@ void TestController::make(const QString& folder) {
     agent.systemPrompt = "test";
     agent.onEvent = hooks.onEvent;
     agent.approve = hooks.approve;
+    if (m_allowAll) {
+      agent.approve = [this](const ApprovalRequest& request) {
+        m_approvals << request;
+        return ApprovalDecision::Allow;
+      };
+    }
     agent.ask = hooks.ask;
+    agent.commits = m_commits;
     return std::make_shared<Agent>(agent);
   };
   options.project.cwd = cwd;
@@ -295,28 +310,128 @@ void TestController::reviewsWithoutChangingAnything() {
   QVERIFY(texts().contains("/review"));
 }
 
-void TestController::commitsWithASuggestedMessage() {
+void TestController::commitsOnlyTheAgentsFiles() {
   IsolatedGit isolated;
   const QString repo = m_pDir->file("commit-repo");
-  makeRepo(repo, {{"login.ts", "check(password)\n"}});
+  makeRepo(repo, {{"login.ts", "check(password)\n"}, {"notes.md", "todo\n"}});
+  m_allowAll = true;
   make(repo);
   m_pController->submit("/commit");
   QTRY_VERIFY(idle());
   QCOMPARE(texts().last(), QString("Nothing to commit: there are no uncommitted changes."));
 
-  write(repo + "/login.ts", "check(password) && password\n");
-  m_pFake->setScript({FakeServer::plain("Reject empty passwords")});
+  // Only the user's changes: all of it is offered, to pick from.
+  write(repo + "/notes.md", "todo: tests\n");
+  m_pFake->setScript({FakeServer::plain("Update the notes")});
   m_pController->submit("/commit");
   QTRY_VERIFY(!m_seen.restored.isEmpty() && idle());
-  QCOMPARE(m_seen.restored.last(), QString("/commit Reject empty passwords"));
+  QCOMPARE(m_seen.restored.last(), QString("/commit Update the notes -- notes.md"));
+  QVERIFY_MATCH(texts().last(), "that's everything uncommitted: take out what isn't for this commit");
+
+  // The agent's change is offered, and the user's left out.
+  m_pFake->setScript({
+      FakeServer::stream(FakeServer::toolCallDeltas("write_file", {{"path", "login.ts"}, {"content", "check(password) && password\n"}}), "tool_calls"),
+      FakeServer::text("Done."),
+      FakeServer::plain("Reject empty passwords"),
+  });
+  m_pController->submit("Reject empty passwords");
+  QTRY_VERIFY(m_pFake->requests().size() == 3 && idle());
+  m_pController->submit("/commit");
+  QTRY_VERIFY(m_seen.restored.size() == 2 && idle());
+  QCOMPARE(m_seen.restored.last(), QString("/commit Reject empty passwords -- login.ts"));
   QVERIFY_MATCH(texts().last(), "^To commit on main: 1 file changed \\(\\+1 −1\\)\n  M login\\.ts");
+  QVERIFY_MATCH(texts().last(), "Left out, as the agent didn't change them in this session: notes\\.md\\.");
   // The style to match: the repository's recent subjects.
   QVERIFY_MATCH(QJsonDocument(m_pFake->requests().last()).toJson(), "Recent commit subjects in this repository:\\\\nStart");
 
+  // A message alone commits the agent's files; what the user staged stays staged, and out.
+  gitIn(repo, {"add", "notes.md"});
   m_pController->submit("/commit Reject empty passwords");
   QTRY_VERIFY(idle() && texts().last().startsWith("Committed"));
-  QVERIFY_MATCH(texts().last(), "^Committed [0-9a-f]+ on main: Reject empty passwords\\.$");
-  QCOMPARE(git(repo, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
+  QVERIFY_MATCH(texts().last(), "^Committed [0-9a-f]+ on main: Reject empty passwords \\(1 file\\)\\.\n  login\\.ts$");
+  QCOMPARE(gitIn(repo, {"show", "--name-only", "--format=%s", "HEAD"}).trimmed(), QString("Reject empty passwords\n\nlogin.ts"));
+  QCOMPARE(gitIn(repo, {"status", "--porcelain"}), QString("M  notes.md\n"));
+
+  // Committed, they're no longer the session's changes.
+  m_pController->submit("/commit Again");
+  QTRY_VERIFY(idle() && texts().last() != "/commit Again");
+  QVERIFY_MATCH(texts().last(), "^The agent hasn't changed any uncommitted files in this session, so name the ones to commit");
+
+  // Named files, quoted when they have spaces.
+  write(repo + "/my notes.md", "mine\n");
+  m_pFake->setScript({FakeServer::plain("Add my notes")});
+  m_pController->submit("/commit -- \"my notes.md\"");
+  QTRY_VERIFY(m_seen.restored.size() == 3 && idle());
+  QCOMPARE(m_seen.restored.last(), QString("/commit Add my notes -- \"my notes.md\""));
+  m_pController->submit(m_seen.restored.last());
+  QTRY_VERIFY(idle() && texts().last().startsWith("Committed"));
+  QCOMPARE(gitIn(repo, {"show", "--name-only", "--format=%s", "HEAD"}).trimmed(), QString("Add my notes\n\nmy notes.md"));
+  QCOMPARE(gitIn(repo, {"status", "--porcelain"}), QString("M  notes.md\n"));
+
+  m_pController->submit("/commit Nope -- login.ts");
+  QTRY_VERIFY(idle() && texts().last() != "/commit Nope -- login.ts");
+  QVERIFY_MATCH(texts().last(), "Nothing to commit in login\\.ts: no changes since the last commit");
+  m_pController->submit("/commit Nope --");
+  QCOMPARE(texts().last(), QString("Name the files to commit after --."));
+}
+
+void TestController::commitToolSaysWhatItCommits() {
+  IsolatedGit isolated;
+  const QString repo = m_pDir->file("commit-tool-repo");
+  makeRepo(repo, {{"login.ts", "check(password)\n"}, {"notes.md", "todo\n"}, {"app.ts", "start()\n"}});
+  write(repo + "/notes.md", "todo: tests\n");
+  write(repo + "/app.ts", "start()\nmine()\n");
+  m_commits = true;
+  m_allowAll = true;
+  make(repo);
+  auto call = [](const QString& id, const QString& name, const QJsonObject& args) {
+    return FakeServer::stream(FakeServer::toolCallDeltas(name, args, id), "tool_calls");
+  };
+  auto commit = [&](const QString& id, const QString& message, const QStringList& files) {
+    return call(id, "commit", {{"message", message}, {"files", QJsonArray::fromStringList(files)}});
+  };
+  m_pFake->setScript({
+      call("c1", "write_file", {{"path", "login.ts"}, {"content", "check(password) && password\n"}}),
+      commit("c2", "Reject empty passwords", {"login.ts"}),
+      // The user's change, not the agent's.
+      commit("c3", "Update the notes", {"notes.md"}),
+      // The agent's change on top of the user's.
+      call("c4", "edit_file", {{"path", "app.ts"}, {"old_string", "start()\n"}, {"new_string", "boot()\n"}}),
+      commit("c5", "Boot", {"app.ts"}),
+      // Committed before: the baseline moved, so a second change of the agent's is all its own.
+      call("c6", "write_file", {{"path", "login.ts"}, {"content", "check(password) && password.length\n"}}),
+      commit("c7", "Check the length", {"login.ts"}),
+      // Nothing left to commit there.
+      commit("c8", "Again", {"login.ts"}),
+      // A name that would add lines to the prompt.
+      commit("c9", "Sneaky", {"a\n  M b.ts"}),
+      FakeServer::text("Done."),
+  });
+  m_pController->submit("Fix it and commit");
+  QTRY_VERIFY_WITH_TIMEOUT(m_pFake->requests().size() == 10 && idle(), 20000);
+
+  QList<ApprovalRequest> commits;
+  for (const ApprovalRequest& request : m_approvals) {
+    if (request.tool == "commit") {
+      commits << request;
+    }
+  }
+  QCOMPARE(commits.size(), 4);
+  QCOMPARE(commits[0].summary, QString("\"Reject empty passwords\": login.ts"));
+  QCOMPARE(commits[0].note, QString("Commits these files as they are now, and nothing else (1 file, +1 −1):\n  M login.ts +1 −1"));
+  QCOMPARE(commits[0].warning, QString());
+  QVERIFY_MATCH(commits[1].warning, "^notes\\.md: the agent's file tools haven't changed it in this session");
+  QVERIFY_MATCH(commits[2].warning, "^app\\.ts already had uncommitted changes when the agent first changed it");
+  QCOMPARE(commits[3].warning, QString());
+
+  const QJsonArray again = m_pFake->requests()[8].value("messages").toArray();
+  QVERIFY_MATCH(messageText(again.last().toObject()), "Nothing to commit in login\\.ts: no changes since the last commit");
+  const QJsonArray sneaky = m_pFake->requests()[9].value("messages").toArray();
+  QVERIFY_MATCH(messageText(sneaky.last().toObject()), "has a line break or another control character in its name");
+  QCOMPARE(gitIn(repo, {"log", "--format=%s"}).trimmed(), QString("Check the length\nBoot\nUpdate the notes\nReject empty passwords\nStart"));
+  QCOMPARE(gitIn(repo, {"status", "--porcelain"}), QString());
+  // Commits change no files: nothing for /undo to say it can't put back.
+  QVERIFY(m_pController->agent()->sessionChanges().untracked.isEmpty());
 }
 
 void TestController::renamesOtherSessions() {

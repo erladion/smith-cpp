@@ -37,10 +37,12 @@ add_library(smith_core STATIC
   Tool.cpp
   ToolLog.cpp
   Toolchain.cpp
+  Git.cpp
   Undo.cpp
   Version.cpp
   tools/AskTool.cpp
   tools/BashTool.cpp
+  tools/CommitTool.cpp
   tools/FileTools.cpp
   tools/JobTools.cpp
   tools/SearchTools.cpp

@@ -199,7 +199,7 @@ QStringList ContainerSandbox::promptNotes(const QString& project) const {
               "files: read_file, grep and list_files read them from the container.")
           .arg(shared.isEmpty() ? QString() : " and " + shared.join(", ")),
       "The network is off unless the user turns it on (/network on), which replaces the container with a new one (stopping background jobs). "
-      "The .git folder is read-only: don't commit, the user does that.",
+      "The .git folder is read-only, so git can't commit or change the repository from the shell.",
       "Background jobs (run_in_background) run in the same container, so a server started that way is reachable at localhost from later "
       "commands.",
   };

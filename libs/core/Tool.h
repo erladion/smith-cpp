@@ -47,6 +47,14 @@ struct ToolResult {
   static ToolResult error(const QString& content) { return ToolResult{content, true, std::nullopt}; }
 };
 
+// What a tool's check found about a call, for the approval prompt.
+struct ToolCheck {
+  // More for the user to see before deciding (the commit tool's files).
+  QString note;
+  // Asks even when the tool is always allowed, and shows why.
+  QString warning;
+};
+
 // A tool the model can call. Inputs are validated against `schema` (JSON
 // Schema) before any of the functions see them. Functions report failure
 // by throwing SmithError.
@@ -68,6 +76,8 @@ struct ToolDef {
   std::function<std::optional<QString>(const QJsonObject&, const ToolContext&)> approvalReason;
   // The change the call would make, for the approval prompt. Throwing means the call would fail.
   std::function<Diff(const QJsonObject&, const ToolContext&)> preview;
+  // Looks at a call before the user is asked about it. Throwing means the call would fail: it fails without asking.
+  std::function<ToolCheck(const QJsonObject&, const ToolContext&)> check;
   // Files the call would write, as given (relative to the project), for the run-later check.
   std::function<QStringList(const QJsonObject&)> touches;
   std::function<ToolResult(const QJsonObject&, const ToolContext&)> run;

@@ -392,7 +392,7 @@ public:
             .arg(visible.isEmpty() ? QString() : ", apart from " + visible.join(" and ")),
         "System packages can't be installed. Project-local installs (node_modules, a virtualenv in the working directory) work when the network "
         "is on.",
-        "The network is off unless the user turns it on (/network on). The .git folder is read-only: don't commit, the user does that.",
+        "The network is off unless the user turns it on (/network on). The .git folder is read-only, so git can't commit or change the repository from the shell.",
         "While the network is off, every command has a network of its own: a server started with run_in_background can't be reached from other "
         "commands (curl localhost fails). Background jobs suit long builds and watchers; for a server you need to talk to, ask the user to turn "
         "the network on.",

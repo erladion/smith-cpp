@@ -160,7 +160,7 @@ const QList<CommandSpec>& commands() {
          fixed({Completion{"on", "read and plan only"}, Completion{"off", "let the agent change files and run commands"}})},
         {"/diff", {}, "show what the agent changed in files this session, file by file", {}},
         {"/review", "[branch]", "the model reviews the uncommitted changes (or everything since this branch left another), changing nothing", {}},
-        {"/commit", "[message]", "commit everything uncommitted; without a message, the model suggests one for you to edit", {}},
+        {"/commit", "[message] [-- files]", "commit the files the agent changed (or those named); without a message, the model suggests one to edit", {}},
         {"/undo", {}, "undo the last turn: restore files it changed and edit your message again", {}},
         {"/skills", {}, "list the available skills", {}},
         {"/network", "on|off", "allow or block network access for sandboxed commands",

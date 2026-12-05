@@ -59,7 +59,7 @@ struct Shop {
     }
   }
 
-  QString head(const QString& dir) const { return git(dir, {"rev-parse", "--short", "HEAD"}).trimmed(); }
+  QString head(const QString& dir) const { return gitIn(dir, {"rev-parse", "--short", "HEAD"}).trimmed(); }
 };
 
 QStringList paths(const QList<FileChange>& files) {
@@ -99,7 +99,7 @@ void TestWorktrees::findsTheBranchWhenHeadIsntPlain() {
 
   QVERIFY(QFile::remove(head));
   QVERIFY(QFile::copy(shop.main + "/.git/refs/heads/main", head));
-  QCOMPARE(git(shop.main, {"status", "--short", "--branch"}).section('\n', 0, 0), QString("## HEAD (no branch)"));
+  QCOMPARE(gitIn(shop.main, {"status", "--short", "--branch"}).section('\n', 0, 0), QString("## HEAD (no branch)"));
   QCOMPARE(currentBranch(shop.main), QString());
 }
 
@@ -171,7 +171,7 @@ void TestWorktrees::changesIncludeNewFilesButNotIgnored() {
   QVERIFY(!changes.diff.contains("node_modules"));
   QVERIFY(changes.pendingCommits.isEmpty());
   // The worktree's own index wasn't touched: the new file is still untracked.
-  QVERIFY(git(shop.task.path, {"status", "--porcelain"}).contains("?? login.test.ts"));
+  QVERIFY(gitIn(shop.task.path, {"status", "--porcelain"}).contains("?? login.test.ts"));
 }
 
 void TestWorktrees::diffsSplitByFileWithGaps() {
@@ -181,7 +181,7 @@ void TestWorktrees::diffsSplitByFileWithGaps() {
     lines << QString("line %1").arg(i);
   }
   write(shop.task.path + "/cart.ts", lines.join('\n') + "\n");
-  git(shop.task.path, {"commit", "-q", "-am", "Longer cart"});
+  gitIn(shop.task.path, {"commit", "-q", "-am", "Longer cart"});
   lines[2] = "line three";
   lines[17] = "line eighteen";
   write(shop.task.path + "/cart.ts", lines.join('\n') + "\n");
@@ -231,26 +231,26 @@ void TestWorktrees::landCherryPicksAndKeepsYourWork() {
   // Your own uncommitted work in another file, and a commit made meanwhile.
   write(shop.main + "/cart.ts", "total() * tax\n");
   write(shop.main + "/README", "shop\n");
-  git(shop.main, {"add", "README"});
-  git(shop.main, {"commit", "-q", "-m", "Add README"});
+  gitIn(shop.main, {"add", "README"});
+  gitIn(shop.main, {"commit", "-q", "-m", "Add README"});
 
   const LandResult result = landWorktree(shop.task, "Reject empty passwords", LandMode::CherryPick);
   QVERIFY2(result.problem.isEmpty(), qPrintable(result.problem));
   QCOMPARE(result.target, QString("main"));
   QCOMPARE(result.landed, shop.head(shop.main));
-  QCOMPARE(git(shop.main, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
+  QCOMPARE(gitIn(shop.main, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
   QCOMPARE(read(shop.main + "/login.ts"), QString("check(password) && password\n"));
   QCOMPARE(read(shop.main + "/login.test.ts"), QString("test()\n"));
   QCOMPARE(read(shop.main + "/cart.ts"), QString("total() * tax\n"));
-  QVERIFY(git(shop.main, {"status", "--porcelain"}).contains(" M cart.ts"));
-  QCOMPARE(git(shop.task.path, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
+  QVERIFY(gitIn(shop.main, {"status", "--porcelain"}).contains(" M cart.ts"));
+  QCOMPARE(gitIn(shop.task.path, {"log", "-1", "--format=%s"}).trimmed(), QString("Reject empty passwords"));
   QVERIFY(worktreeChanges(shop.task).isEmpty());
 
   // Landed work: the worktree goes cleanly, with its branch.
   removeWorktree(shop.task, true, false);
   QVERIFY(!exists(shop.task.path));
   QVERIFY(!exists(shop.root.file("shop-worktrees")));
-  QVERIFY(git(shop.main, {"branch", "--list", "smith/fix-login"}).trimmed().isEmpty());
+  QVERIFY(gitIn(shop.main, {"branch", "--list", "smith/fix-login"}).trimmed().isEmpty());
 }
 
 void TestWorktrees::landMerges() {
@@ -267,7 +267,7 @@ void TestWorktrees::landStopsOnConflict() {
   Shop shop;
   write(shop.task.path + "/login.ts", "check(password) && password\n");
   write(shop.main + "/login.ts", "checkSso() || check(password)\n");
-  git(shop.main, {"commit", "-q", "-am", "SSO"});
+  gitIn(shop.main, {"commit", "-q", "-am", "SSO"});
   const QString before = shop.head(shop.main);
 
   const LandResult result = landWorktree(shop.task, "Reject empty passwords", LandMode::CherryPick);
@@ -276,7 +276,7 @@ void TestWorktrees::landStopsOnConflict() {
   QVERIFY(!result.commit.isEmpty());
   // Main is as it was: same commit, clean, no cherry-pick in progress.
   QCOMPARE(shop.head(shop.main), before);
-  QVERIFY(git(shop.main, {"status", "--porcelain"}).trimmed().isEmpty());
+  QVERIFY(gitIn(shop.main, {"status", "--porcelain"}).trimmed().isEmpty());
   QVERIFY(!exists(shop.main + "/.git/CHERRY_PICK_HEAD"));
   // The work is kept on the branch, waiting to land.
   QCOMPARE(worktreeChanges(shop.task).pendingCommits.size(), 1);
@@ -298,7 +298,7 @@ void TestWorktrees::landStopsForYourChangesInTheWay() {
   QCOMPARE(shop.head(shop.main), before);
 
   // Once yours are out of the way, landing again picks up the commit already made.
-  git(shop.main, {"checkout", "--", "login.ts"});
+  gitIn(shop.main, {"checkout", "--", "login.ts"});
   const LandResult again = landWorktree(shop.task, {}, LandMode::CherryPick);
   QVERIFY2(again.problem.isEmpty(), qPrintable(again.problem));
   QVERIFY(again.commit.isEmpty());
@@ -420,11 +420,11 @@ void TestWorktrees::changesSinceAForkAndCommits() {
   QCOMPARE(paths(changesSince(shop.main, "HEAD").files), QStringList({"M login.ts", "A notes.md"}));
 
   // Since a branch left main: what's committed on it and what isn't.
-  git(shop.main, {"checkout", "-q", "-b", "feature"});
-  git(shop.main, {"add", "login.ts"});
-  git(shop.main, {"commit", "-q", "-m", "Check the password"});
+  gitIn(shop.main, {"checkout", "-q", "-b", "feature"});
+  gitIn(shop.main, {"add", "login.ts"});
+  gitIn(shop.main, {"commit", "-q", "-m", "Check the password"});
   const QString fork = forkPoint(shop.main, "main");
-  QCOMPARE(fork, git(shop.main, {"rev-parse", "main"}).trimmed());
+  QCOMPARE(fork, gitIn(shop.main, {"rev-parse", "main"}).trimmed());
   const WorktreeChanges since = changesSince(shop.main, fork);
   QCOMPARE(paths(since.files), QStringList({"M login.ts", "A notes.md"}));
   QVERIFY(since.diff.contains("+check(password) && password"));
@@ -434,7 +434,7 @@ void TestWorktrees::changesSinceAForkAndCommits() {
   const QString commit = commitAll(shop.main, "  Add notes ");
   QCOMPARE(commit, shop.head(shop.main));
   QCOMPARE(recentSubjects(shop.main, 1), QStringList({"Add notes"}));
-  QVERIFY(git(shop.main, {"status", "--porcelain"}).isEmpty());
+  QVERIFY(gitIn(shop.main, {"status", "--porcelain"}).isEmpty());
   QVERIFY_THROWS_MATCH(commitAll(shop.main, "Again"), "Nothing to commit");
   write(shop.main + "/cart.ts", "total() + 1\n");
   QVERIFY_THROWS_MATCH(commitAll(shop.main, " "), "needs a message");
@@ -442,10 +442,28 @@ void TestWorktrees::changesSinceAForkAndCommits() {
   // A repository without commits: everything is new.
   const QString fresh = shop.root.file("fresh");
   QDir().mkpath(fresh);
-  git(fresh, {"init", "-q", "-b", "main"});
+  gitIn(fresh, {"init", "-q", "-b", "main"});
   write(fresh + "/a.txt", "a\n");
   QCOMPARE(paths(changesSince(fresh, "HEAD").files), QStringList({"A a.txt"}));
   QVERIFY(recentSubjects(fresh, 3).isEmpty());
+
+  // Named files only, from a subfolder, with paths from the top; a failing hook doesn't stop it.
+  write(shop.main + "/src/a.ts", "a\n");
+  write(shop.main + "/src/[b].ts", "b\n");
+  write(shop.main + "/.git/hooks/pre-commit", "#!/bin/sh\nexit 1\n");
+  QFile::setPermissions(shop.main + "/.git/hooks/pre-commit", QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+  const QString src = shop.main + "/src";
+  QCOMPARE(gitTop(src), shop.main);
+  QCOMPARE(paths(changesSince(src, "HEAD", {"src/[b].ts"}).files), QStringList({"A src/[b].ts"}));
+  QVERIFY_THROWS_MATCH(changesSince(src, "HEAD", {"nope.ts"}), "nope\\.ts");
+  QVERIFY_THROWS_MATCH(commitFiles(src, "Add b", {"src"}), "src is a folder");
+  QVERIFY_THROWS_MATCH(commitFiles(src, "Add b", {"login.ts"}), "Nothing to commit in login\\.ts");
+  QVERIFY_THROWS_MATCH(commitFiles(src, " ", {"src/[b].ts"}), "needs a message");
+  commitFiles(src, "Add b", {"src/[b].ts"});
+  QCOMPARE(gitIn(shop.main, {"show", "--name-only", "--format=%s", "HEAD"}).trimmed(), QString("Add b\n\nsrc/[b].ts"));
+  QCOMPARE(gitIn(shop.main, {"status", "--porcelain", "--untracked-files=all"}), QString(" M cart.ts\n?? src/a.ts\n"));
+  QCOMPARE(headBlobId(src, "src/[b].ts"), blobId(src, "src/[b].ts", "b\n"));
+  QVERIFY(headBlobId(src, "src/a.ts").isEmpty());
 }
 
 void TestWorktrees::readsBatchFiles() {

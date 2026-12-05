@@ -4,6 +4,7 @@
 #include "core/Agent.h"
 #include "core/Dirs.h"
 #include "core/Errors.h"
+#include "core/Git.h"
 #include "core/Process.h"
 #include "core/Sandbox.h"
 #include "core/Tool.h"
@@ -25,63 +26,9 @@ const QString TASK_BRANCH_PREFIX = "smith/";
 
 namespace {
 
-// Enough to review; the whole change is in the worktree either way.
-constexpr int MAX_DIFF_CHARS = 200000;
 // What the model sees when suggesting a commit message.
 constexpr int MAX_MESSAGE_DIFF_CHARS = 12000;
-// Hooks (pre-commit) can take a while.
-constexpr int GIT_TIMEOUT_MS = 300000;
 const QString OPEN_MARKER = "smith.pid";
-
-struct GitResult {
-  int code = -1;
-  QString out;
-  QString err;
-
-  bool ok() const { return code == 0; }
-};
-
-GitResult git(const QString& dir, const QStringList& args, const QMap<QString, QString>& extraEnv = {}) {
-  QProcessEnvironment env = hostEnv();
-  // Set when Smith itself runs from a git hook; they'd point every command at that repository.
-  for (const QString name : {"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_PREFIX"}) {
-    env.remove(name);
-  }
-  // Messages in English, to recognize them; never wait for a prompt.
-  env.insert("LC_ALL", "C");
-  env.insert("GIT_TERMINAL_PROMPT", "0");
-  for (auto it = extraEnv.begin(); it != extraEnv.end(); ++it) {
-    env.insert(it.key(), it.value());
-  }
-  RunOptions options;
-  options.timeoutMs = GIT_TIMEOUT_MS;
-  // No fsmonitor: nothing here needs it, and it is a command from the repository's config.
-  const ProcessResult result = runProcess(SpawnSpec{"git", QStringList{"-C", dir, "-c", "core.fsmonitor=false"} + args, env, {}, {}}, options);
-  if (!result.started) {
-    throw SmithError(result.missing ? "git isn't installed." : "Could not run git: " + result.startError);
-  }
-  // -z output is NUL-separated: utf8() keeps the NULs.
-  return GitResult{result.crashed ? -1 : result.exitCode, utf8(result.out), utf8(result.err)};
-}
-
-// git's own message for a failure, without its hint lines.
-QString gitError(const GitResult& result) {
-  QStringList lines;
-  for (const QString& line : (result.err + "\n" + result.out).split('\n')) {
-    if (!line.trimmed().isEmpty() && !line.startsWith("hint:")) {
-      lines << line.trimmed();
-    }
-  }
-  return lines.isEmpty() ? QString("git failed (exit code %1).").arg(result.code) : lines.join('\n');
-}
-
-QString gitOut(const QString& dir, const QStringList& args, const QMap<QString, QString>& extraEnv = {}) {
-  const GitResult result = git(dir, args, extraEnv);
-  if (!result.ok()) {
-    throw SmithError(gitError(result));
-  }
-  return result.out;
-}
 
 QString readFirstLine(const QString& file) {
   QFile handle(file);
@@ -120,35 +67,6 @@ qint64 openBy(const QString& checkout) {
   return processStart(pid) == parts.at(1) ? pid : 0;
 }
 
-// Files named in git's -z output for --name-status and --numstat (no renames).
-QList<FileChange> parseChanges(const QString& nameStatus, const QString& numstat) {
-  QMap<QString, FileChange> byPath;
-  QStringList order;
-  const QStringList names = nameStatus.split(QChar(0), Qt::SkipEmptyParts);
-  for (int i = 0; i + 1 < names.size(); i += 2) {
-    FileChange change;
-    change.status = names.at(i).at(0);
-    change.path = names.at(i + 1);
-    byPath.insert(change.path, change);
-    order << change.path;
-  }
-  for (const QString& record : numstat.split(QChar(0), Qt::SkipEmptyParts)) {
-    const QStringList parts = record.split('\t');
-    if (parts.size() < 3 || !byPath.contains(parts.at(2))) {
-      continue;
-    }
-    FileChange& change = byPath[parts.at(2)];
-    change.binary = parts.at(0) == "-";
-    change.added = parts.at(0).toInt();
-    change.removed = parts.at(1).toInt();
-  }
-  QList<FileChange> files;
-  for (const QString& path : order) {
-    files.append(byPath.value(path));
-  }
-  return files;
-}
-
 // Commits on `branch` that `target` doesn't have an equivalent of, oldest first: "sha subject".
 QStringList pendingOn(const QString& dir, const QString& target, const QString& branch) {
   QStringList pending;
@@ -158,10 +76,6 @@ QStringList pendingOn(const QString& dir, const QString& target, const QString& 
     }
   }
   return pending;
-}
-
-QString shortSha(const QString& dir, const QString& rev = "HEAD") {
-  return gitOut(dir, {"rev-parse", "--short", rev}).trimmed();
 }
 
 // The files a conflict or a dirty checkout got in the way with, from git's output.
@@ -322,37 +236,6 @@ CreatedWorktree createTaskWorktree(const QString& dir, const QString& task) {
   throw SmithError("git made the worktree but doesn't list it.");
 }
 
-WorktreeChanges changesSince(const QString& dir, const QString& base) {
-  // A throwaway index: the checkout's own stays as it is.
-  QTemporaryDir temp;
-  if (!temp.isValid()) {
-    throw SmithError("Could not create a temporary folder for git.");
-  }
-  const QMap<QString, QString> env{{"GIT_INDEX_FILE", temp.path() + "/index"}};
-  // A repository without commits yet: everything is new.
-  QString from = base;
-  if (!git(dir, {"rev-parse", "-q", "--verify", base + "^{commit}"}).ok()) {
-    if (base != "HEAD") {
-      throw SmithError(QString("No branch or commit named \"%1\".").arg(base));
-    }
-    from = gitOut(dir, {"hash-object", "-t", "tree", "/dev/null"}).trimmed();
-  }
-  gitOut(dir, {"read-tree", from}, env);
-  gitOut(dir, {"add", "-A"}, env);
-  WorktreeChanges changes;
-  changes.files = parseChanges(gitOut(dir, {"diff", "--cached", "--no-renames", "--name-status", "-z", from}, env),
-                               gitOut(dir, {"diff", "--cached", "--no-renames", "--numstat", "-z", from}, env));
-  for (const FileChange& file : changes.files) {
-    changes.added += file.added;
-    changes.removed += file.removed;
-  }
-  changes.diff = gitOut(dir, {"diff", "--cached", "--no-renames", from}, env);
-  if (changes.diff.size() > MAX_DIFF_CHARS) {
-    changes.diff = changes.diff.left(MAX_DIFF_CHARS) + "\n… (cut here; the rest is in the checkout)\n";
-  }
-  return changes;
-}
-
 QString forkPoint(const QString& dir, const QString& ref) {
   if (!git(dir, {"rev-parse", "-q", "--verify", ref + "^{commit}"}).ok()) {
     throw SmithError(QString("No branch or commit named \"%1\".").arg(ref));
@@ -362,23 +245,6 @@ QString forkPoint(const QString& dir, const QString& ref) {
     throw SmithError(QString("%1 and HEAD have no commit in common.").arg(ref));
   }
   return base.out.trimmed();
-}
-
-QString commitAll(const QString& dir, const QString& message) {
-  if (message.trimmed().isEmpty()) {
-    throw SmithError("The commit needs a message.");
-  }
-  if (gitOut(dir, {"status", "--porcelain"}).trimmed().isEmpty()) {
-    throw SmithError("Nothing to commit.");
-  }
-  gitOut(dir, {"add", "-A"});
-  gitOut(dir, {"commit", "-q", "-m", message.trimmed()});
-  return shortSha(dir);
-}
-
-QStringList recentSubjects(const QString& dir, int count) {
-  const GitResult log = git(dir, {"log", QString("-%1").arg(count), "--no-merges", "--format=%s"});
-  return log.ok() ? log.out.split('\n', Qt::SkipEmptyParts) : QStringList();
 }
 
 WorktreeChanges worktreeChanges(const Worktree& worktree) {
