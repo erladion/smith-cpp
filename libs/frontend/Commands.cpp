@@ -170,6 +170,8 @@ const QList<CommandSpec>& commands() {
          fixed({Completion{"on", "allow network access"}, Completion{"off", "block network access"}})},
         {"/permissions", "[reset]", "show what runs here without asking, or forget what you allowed",
          fixed({Completion{"reset", "forget what you allowed in this project"}})},
+        {"/tool-report", "[days] [all]", "how the tools fared in this folder's logs (all: every folder): errors, bad arguments, wasted calls",
+         fixed({Completion{"all", "every folder's tool logs"}, Completion{"7", "the last 7 days"}})},
         {"/jobs", "[stop id|all]", "list the commands the agent runs in the background, or stop one or all",
          fixed({Completion{"stop all", "stop every background job"}})},
         {"/compact", {}, "summarize the conversation now to free context", {}},

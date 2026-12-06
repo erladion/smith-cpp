@@ -14,6 +14,8 @@ namespace {
 
 // Output beyond this many characters is cut from the log (the session keeps all of it).
 constexpr int MAX_OUTPUT = 10000;
+// What's kept of a cut output's end, where a command's exit code is (the tool report reads it).
+constexpr int KEPT_END = 2000;
 
 } // namespace
 
@@ -30,7 +32,9 @@ ToolLog::ToolLog(std::function<QString()> sessionId, std::function<QString()> cw
 void ToolLog::write(const ToolRun& run) {
   const QString session = m_sessionId();
   const QString file = toolLogFile(session);
-  const QString output = run.output.left(MAX_OUTPUT);
+  const QString output = run.output.size() <= MAX_OUTPUT
+                             ? run.output
+                             : run.output.left(MAX_OUTPUT - KEPT_END) + "\n[... cut from the log ...]\n" + run.output.right(KEPT_END);
   QJsonObject entry{
       {"time", run.time},
       {"session", session},
@@ -47,7 +51,7 @@ void ToolLog::write(const ToolRun& run) {
   if (!run.approval.isEmpty()) {
     entry["approval"] = run.approval;
   }
-  if (output.size() < run.output.size()) {
+  if (output.size() != run.output.size()) {
     entry["outputChars"] = run.output.size();
   }
 

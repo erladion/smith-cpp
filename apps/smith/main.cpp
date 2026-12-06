@@ -15,6 +15,7 @@
 #include "core/Session.h"
 #include "core/Skills.h"
 #include "core/ToolLog.h"
+#include "core/ToolReport.h"
 #include "core/Version.h"
 #include "core/Themes.h"
 #include "core/Toolchain.h"
@@ -76,6 +77,9 @@ Sessions:
   -r, --resume <id|name> Resume a session by id or name (in the folder it was in)
   --sessions             List saved sessions from every folder (smith <folder> --sessions: only that one)
   --delete <id|name>     Delete a session, its tool log and screenshots (asks first; --yes doesn't)
+  --tool-report          How the tools fared in the tool logs: errors, bad arguments, wasted calls
+                         (every folder; smith <folder> --tool-report: only that one)
+  --days <n>             With --tool-report, look back this many days (default 30)
 
 One-shot:
   -p, --print <prompt>   Run one prompt without the TUI and print the answer
@@ -328,6 +332,8 @@ int run(QCoreApplication& app) {
       QCommandLineOption("endpoints"),
       QCommandLineOption("sessions"),
       QCommandLineOption("delete", "", "id"),
+      QCommandLineOption("tool-report"),
+      QCommandLineOption("days", "", "n"),
       QCommandLineOption(QStringList{"p", "print"}, "", "prompt"),
       QCommandLineOption(QStringList{"y", "yes"}),
       QCommandLineOption("batch", "", "file"),
@@ -352,6 +358,22 @@ int run(QCoreApplication& app) {
   }
   if (parser.isSet("delete")) {
     deleteFromCommandLine(parser.value("delete"), parser.isSet("yes"));
+    return 0;
+  }
+  if (parser.isSet("days") && !parser.isSet("tool-report")) {
+    throw SmithError("--days goes with --tool-report.");
+  }
+  if (parser.isSet("tool-report")) {
+    ToolReportScope scope;
+    if (parser.isSet("days")) {
+      bool isNumber = false;
+      scope.days = parser.value("days").toInt(&isNumber);
+      if (!isNumber || scope.days < 1) {
+        throw SmithError("--days needs a number of days, such as 7.");
+      }
+    }
+    scope.folder = launch.folder.isEmpty() ? QString() : resolveFolder(launch.folder, QDir::currentPath());
+    out(toolReport(scope));
     return 0;
   }
   if (parser.isSet("endpoints")) {

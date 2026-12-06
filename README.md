@@ -67,6 +67,8 @@ folder argument and the options marked "both".
 | `-r`, `--resume <id\|name>` | both | Resume a session by id or name, in the folder it was in. |
 | `--sessions` | smith | List saved sessions from every folder (`smith <folder> --sessions`: only that folder's). |
 | `--delete <id\|name>` | smith | Delete a session, its tool log and screenshots. Asks first, unless `--yes` is given. |
+| `--tool-report` | smith | How the tools fared in the tool logs of every folder (`smith <folder> --tool-report`: only that folder's). See [Tool report](#tool-report). |
+| `--days <n>` | smith | With `--tool-report`, look back this many days (default 30). |
 | `-p`, `--print <prompt>` | smith | Run one prompt without the interface. The answer goes to stdout and tool calls to stderr. |
 | `-y`, `--yes` | smith | With `--print`, allow every tool call without asking (otherwise those that would ask are refused). With `--delete`, don't ask. |
 | `--batch <file>` | smith | Run the tasks in a Markdown file one after another, each in a task worktree of its own, and print a report. See [Batches](#batches). |
@@ -107,6 +109,7 @@ Type these in the input box of either app. Tab completes them, and their argumen
 | `/permissions [reset]` | Show what runs here without asking, or forget what you allowed. |
 | `/network on\|off` | Allow or block network access for sandboxed commands. |
 | `/jobs [stop id\|all]` | List the commands the agent runs in the background, or stop one or all of them. |
+| `/tool-report [days] [all]` | How the tools fared in this folder's tool logs over the last 30 days (or `days`; `all`: every folder). See [Tool report](#tool-report). |
 | `/skills` | List the available skills. |
 | `/exit` | Quit. |
 
@@ -158,7 +161,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `compactAt` | `0.75` | How full the context window gets, from `0.1` to `0.95`, before Smith [compacts the conversation](#compacting-sooner). |
 | `maxSteps` | `50` | Model calls allowed per message you send. |
 | `subagents` | `true` | Whether the model can hand work to sub-agents (the `task` tool). |
-| `toolLog` | `true` | Whether tool calls are logged to `~/.local/share/smith/logs/<session>.jsonl`. |
+| `toolLog` | `true` | Whether tool calls are logged to `~/.local/share/smith/logs/<session>.jsonl`, which `/tool-report` reads. |
 | `theme` | `"matrix"` | The [theme](#themes): `"matrix"`, `"plain"`, `"light"` or one of yours. A theme picked with `/theme` takes precedence. |
 | `codeStream` | `true` | With the matrix theme: the idle stream of glyphs in the status line. |
 | `showReasoning` | `true` | In the terminal: print the model's reasoning as it streams. With `false`, a spinner shows while it thinks and "thought for 12s" after. The desktop app folds the reasoning away either way. `/thinking` switches it, and what it picks is used from then on. |
@@ -587,6 +590,24 @@ model uses `screenshot`, which runs it on a screen of its own instead:
 - The model sees only a picture. It can't click or type into the program, and a model that
   can't see images is told it isn't shown.
 
+### Tool report
+
+`/tool-report` (or `smith --tool-report` from the shell) reads the tool logs and shows where the
+model struggles with the tools, to find the descriptions and error messages worth improving:
+
+- For each tool: how many calls, the share that failed, had arguments that didn't fit, or were
+  refused, and how long it typically ran.
+- The most common errors for each tool. For a command, only how it ended counts (`[Exit code 2]`,
+  a timeout), not what it printed.
+- Which arguments were wrong, refusals by reason (declined, `permissions.deny`, plan mode, a review),
+  calls made again unchanged right after they failed or right after the same call, and `bash`
+  commands that a tool also does (`cat`, `sed -n` for `read_file`, `rg` for `grep`, …).
+
+It covers the last 30 days of this folder and those below it; `/tool-report 7` looks back 7 days,
+and `all` takes in every folder. Nothing is sent anywhere. Paths, numbers and quoted text in the
+errors are replaced (`<path>`, `<file>`, `<n>`, `"…"`), so the report holds no code or file names
+from the logs, apart from the folder in its first line; still read it before you share it.
+
 ### Committing
 
 Smith commits only the files you or the model name, as they are, so whatever else you have
@@ -827,6 +848,7 @@ libs/core/                the agent, no UI. Agent.* is the loop and its turns; A
   Server.*                one server: model listing, context-size detection
   Context.*               token estimates, trimming, summary prompt, overflow detection
   Session.*, ToolLog.*    JSONL session logs, per-session tool-call log
+  ToolReport.*            /tool-report: errors, bad arguments and wasted calls from the tool logs
   Config.*, Preferences.* config file and remembered choices
   Themes.*                built-in themes and theme files
   Sandbox.*               bubblewrap and "no sandbox"; ContainerSandbox.* for podman/docker

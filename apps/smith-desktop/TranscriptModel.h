@@ -32,6 +32,7 @@ public:
     BannerRole,
     LiveRole,
     FullDiffRole,
+    MonospaceRole,
   };
 
   explicit TranscriptModel(QObject* parent = nullptr);

@@ -39,6 +39,7 @@ add_library(smith_core STATIC
   Think.cpp
   Tool.cpp
   ToolLog.cpp
+  ToolReport.cpp
   Toolchain.cpp
   Git.cpp
   Undo.cpp

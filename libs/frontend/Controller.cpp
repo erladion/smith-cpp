@@ -6,6 +6,7 @@
 #include "core/Preferences.h"
 #include "core/Reasoning.h"
 #include "core/Tool.h"
+#include "core/ToolReport.h"
 #include "frontend/Commands.h"
 #include "frontend/Duration.h"
 #include "frontend/Greetings.h"
@@ -266,8 +267,8 @@ void Controller::print(const Entry& entry) {
   Q_EMIT entryAdded(entry);
 }
 
-void Controller::notice(NoticeLevel level, const QString& text) {
-  print(Entry::notice(level, text));
+void Controller::notice(NoticeLevel level, const QString& text, bool monospace) {
+  print(Entry::notice(level, text, monospace));
 }
 
 void Controller::onEvent(const AgentEvent& event) {
@@ -484,6 +485,8 @@ void Controller::runCommand(const QString& text) {
     }
   } else if (command == "/permissions") {
     notice(NoticeLevel::Info, managePermissions(*m_pAgent->allowed(), arg));
+  } else if (command == "/tool-report") {
+    showToolReport(arg);
   } else if (command == "/undo") {
     undo();
   } else if (command == "/skills") {
@@ -515,6 +518,24 @@ void Controller::runCommand(const QString& text) {
   } else {
     notice(NoticeLevel::Error, QString("Unknown command %1. Type /help for the list.").arg(command));
   }
+}
+
+void Controller::showToolReport(const QString& arg) {
+  ToolReportScope scope;
+  scope.folder = m_project.cwd;
+  for (const QString& word : arg.split(' ', Qt::SkipEmptyParts)) {
+    bool isNumber = false;
+    const int days = word.toInt(&isNumber);
+    if (word == "all") {
+      scope.folder.clear();
+    } else if (isNumber && days > 0) {
+      scope.days = days;
+    } else {
+      notice(NoticeLevel::Error, "Use /tool-report for this folder's last 30 days, /tool-report 7 for the last 7, and add all for every folder.");
+      return;
+    }
+  }
+  notice(NoticeLevel::Info, toolReport(scope), true);
 }
 
 void Controller::setPlanning(bool on) {

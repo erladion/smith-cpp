@@ -31,6 +31,8 @@ struct Entry {
   Kind kind = Kind::Notice;
   QString text;
   NoticeLevel level = NoticeLevel::Info;
+  // Notice: lined up in columns, so a proportional font would spoil it.
+  bool monospace = false;
 
   // Banner.
   QString model;
@@ -56,7 +58,7 @@ struct Entry {
 
   TodoList todos;
 
-  static Entry notice(NoticeLevel level, const QString& text);
+  static Entry notice(NoticeLevel level, const QString& text, bool monospace = false);
   static Entry simple(Kind kind, const QString& text);
 };
 

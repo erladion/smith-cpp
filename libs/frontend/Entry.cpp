@@ -2,11 +2,12 @@
 
 namespace Smith {
 
-Entry Entry::notice(NoticeLevel level, const QString& text) {
+Entry Entry::notice(NoticeLevel level, const QString& text, bool monospace) {
   Entry entry;
   entry.kind = Kind::Notice;
   entry.level = level;
   entry.text = text;
+  entry.monospace = monospace;
   return entry;
 }
 

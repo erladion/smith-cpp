@@ -8,6 +8,8 @@
 #include "core/Sandbox.h"
 #include "core/tools/Tools.h"
 #include "frontend/Controller.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 
 using namespace Smith;
 using namespace TestUtil;
@@ -27,6 +29,7 @@ private Q_SLOTS:
   void planModeOffersThePlan();
   void commandsReplyOrAskForPickers();
   void appCommandsComeFirst();
+  void toolReportCoversThisFolder();
   void newSessionStartsOver();
   void againStartsOverWithTheFirstMessage();
   void renamesOtherSessions();
@@ -272,6 +275,28 @@ void TestController::appCommandsComeFirst() {
   m_pController->setHelp([]() { return QString("the app's help"); });
   m_pController->submit("/help");
   QCOMPARE(texts().last(), QString("the app's help"));
+}
+
+void TestController::toolReportCoversThisFolder() {
+  const TempDir data;
+  EnvGuard env("XDG_DATA_HOME", data.path());
+  const QString now = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+  auto line = [&](const QString& cwd, const QString& tool) {
+    return QJsonDocument(QJsonObject{{"time", now}, {"session", "s1"}, {"cwd", cwd}, {"tool", tool}, {"status", "ok"}, {"durationMs", 5}})
+               .toJson(QJsonDocument::Compact) +
+           "\n";
+  };
+  QDir().mkpath(data.file("smith/logs"));
+  write(data.file("smith/logs/s1.jsonl"), line(m_pDir->path(), "grep") + line("/elsewhere", "glob"));
+
+  m_pController->submit("/tool-report");
+  QVERIFY_MATCH(texts().last(), "^Tool calls in the last 30 days, in .*: 1 in 1 session\\.");
+  QVERIFY(texts().last().contains("\n  grep "));
+  QVERIFY(m_seen.entries.last().monospace);
+  m_pController->submit("/tool-report 7 all");
+  QVERIFY_MATCH(texts().last(), "^Tool calls in the last 7 days, in every folder: 2 in 1 session\\.");
+  m_pController->submit("/tool-report soon");
+  QVERIFY_MATCH(texts().last(), "^Use /tool-report for this folder's last 30 days");
 }
 
 void TestController::newSessionStartsOver() {

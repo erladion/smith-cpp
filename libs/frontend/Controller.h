@@ -100,7 +100,7 @@ public:
   Entry banner(bool resumed, const std::optional<QDateTime>& lastUsed) const;
 
   void print(const Entry& entry);
-  void notice(NoticeLevel level, const QString& text);
+  void notice(NoticeLevel level, const QString& text, bool monospace = false);
 
   // ---- messages ----
 
@@ -145,6 +145,8 @@ public:
   void remember(const QString& text);
   void showMemory();
   void forget(const QString& which);
+  // /tool-report [days] [all].
+  void showToolReport(const QString& arg);
   void stopJob(const QString& id);
 
   // ---- what the agent talks to ----

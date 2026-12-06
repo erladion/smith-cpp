@@ -21,6 +21,7 @@
 #include "core/Think.h"
 #include "core/Tool.h"
 #include "core/ToolLog.h"
+#include "core/ToolReport.h"
 #include "core/Version.h"
 
 #include <QMap>
@@ -49,6 +50,9 @@ private Q_SLOTS:
   void sessionFilesArePrivate();
   void deletingASessionRemovesItsLogs();
   void toolLogAppendsPrivateLines();
+  void errorShapesLeaveOutDetails();
+  void toolReportCountsWhatWentWrong();
+  void toolLogsAreReadByTimeAndFolder();
   void preferencesArePrivate();
   void themePickedIsRemembered();
   void sessionsHaveNames();
@@ -218,7 +222,7 @@ void TestUnits::toolLogAppendsPrivateLines() {
   const ToolRun run{"2026-11-06T10:00:00.000Z", "bash", QJsonObject{{"command", "ls"}}, "allowed", "ok", 12, "a\nb", {}};
   log.write(run);
   ToolRun big = run;
-  big.output = QString(20000, 'x');
+  big.output = QString(20000, 'x') + "\n[Exit code 2]";
   log.write(big);
   id = "s-two";
   ToolRun grep = run;
@@ -234,13 +238,101 @@ void TestUnits::toolLogAppendsPrivateLines() {
                              {"output", "a\nb"}};
   QCOMPARE(first, expected);
   const QJsonObject second = QJsonDocument::fromJson(lines[1].toUtf8()).object();
-  QCOMPARE(second.value("output").toString().size(), 10000);
-  QCOMPARE(second.value("outputChars").toInt(), 20000);
+  QVERIFY(second.value("output").toString().size() < 10100);
+  QVERIFY(second.value("output").toString().endsWith("x\n[Exit code 2]"));
+  QCOMPARE(second.value("outputChars").toInt(), big.output.size());
   const QJsonObject other = QJsonDocument::fromJson(read(toolLogFile("s-two")).toUtf8()).object();
   QCOMPARE(other.value("tool").toString(), QString("grep"));
   QVERIFY(!other.contains("approval"));
   QCOMPARE(mode(toolLogFile("s-one")), QString("600"));
   QCOMPARE(mode(QFileInfo(toolLogFile("s-one")).path()), QString("700"));
+}
+
+void TestUnits::errorShapesLeaveOutDetails() {
+  QCOMPARE(errorShape("old_string occurs 3 times in src/app/Main.cpp. Include more surrounding text, or set replace_all."),
+           QString("old_string occurs <n> times in <path>. Include more surrounding text, or set replace_all."));
+  QCOMPARE(errorShape("\nMain.cpp doesn't exist."), QString("<file> doesn't exist."));
+  QCOMPARE(errorShape("No match for \"int x = 5;\" or 'y' or `z`"), QString("No match for \"…\" or \"…\" or \"…\""));
+  QCOMPARE(errorShape("a.cpp isn't UTF-8"), QString("<file> isn't UTF-8"));
+  QCOMPARE(errorShape("Use a tool, e.g. grep, i.e. not bash"), QString("Use a tool, e.g. grep, i.e. not bash"));
+  // A command's own output is left out: only how it ended counts.
+  QCOMPARE(errorShape("main.cpp:3: error: secret_function\nmore\n\n[Exit code 2]"), QString("[Exit code 2]"));
+  QCOMPARE(errorShape("out\n\n[Exit code 1]\nThis looks like the sandbox: /home/me/.ssh isn't there."),
+           QString("[Exit code 1] This looks like the sandbox: <path> isn't there."));
+  QCOMPARE(errorShape("out\n\n[Command timed out after 300000ms and was killed]"), QString("[Command timed out after <n>ms and was killed]"));
+  QCOMPARE(errorShape(""), QString("(no message)"));
+  QVERIFY(errorShape(QString(300, 'x')).size() <= 100);
+}
+
+void TestUnits::toolReportCountsWhatWentWrong() {
+  QList<LoggedCall> calls;
+  auto add = [&](const QString& session, const QString& tool, const QJsonObject& input, const QString& status, const QString& output,
+                 const QString& approval = {}, qint64 ms = 10) {
+    LoggedCall call;
+    call.session = session;
+    call.cwd = "/p";
+    call.run = ToolRun{"2026-12-01T10:00:00.000Z", tool, input, approval, status, ms, output, {}};
+    calls.append(call);
+  };
+  const QJsonObject edit{{"path", "a.cpp"}, {"old_string", "x"}, {"new_string", "y"}};
+  const QString twice = "old_string occurs 2 times in a.cpp. Include more surrounding text, or set replace_all.";
+  add("s1", "edit_file", edit, "error", twice);
+  add("s1", "edit_file", edit, "error", twice);
+  add("s1", "read_file", QJsonObject{{"path", "a.cpp"}}, "ok", "1\tx", "not needed", 4);
+  add("s1", "read_file", QJsonObject{{"path", "a.cpp"}}, "ok", "1\tx", "not needed", 6);
+  add("s1", "bash", QJsonObject{{"command", "cd build && cat log.txt"}}, "ok", "fine", "allowed", 1500);
+  add("s1", "bash", QJsonObject{{"command", "sed -n '1,5p' secret.cpp"}}, "ok", "x", "allowed");
+  add("s1", "bash", QJsonObject{{"command", "rg needle"}}, "ok", "x", "allowed");
+  add("s1", "bash", QJsonObject{{"command", "make"}}, "error", "secret.cpp:1: oops\n\n[Exit code 2]", "allowed");
+  add("s1", "write_file", QJsonObject{{"path", "b.cpp"}}, "invalid", "Invalid arguments:\n✖ Invalid input: expected string, received undefined\n  → at content");
+  add("s1", "bash", QJsonObject{{"command", "rm -rf build"}}, "denied", "The user declined this tool call.", "denied");
+  add("s2", "edit_file", edit, "denied", "Plan mode is on", "refused in plan mode");
+  add("s2", "not_a_tool", {}, "invalid", "Unknown tool \"not_a_tool\". Available tools: bash.");
+
+  const QString report = toolReport(calls, ToolReportScope{30, "/p"});
+  QVERIFY2(report.startsWith("Tool calls in the last 30 days, in /p: 12 in 2 sessions."), qPrintable(report));
+  QVERIFY2(QRegularExpression(R"(\n  edit_file\s+3\s+67%\s+-\s+33%\s+10 ms\n)").match(report).hasMatch(), qPrintable(report));
+  QVERIFY2(QRegularExpression(R"(\n  bash\s+5\s+20%\s+-\s+20%\s+)").match(report).hasMatch(), qPrintable(report));
+  QVERIFY2(report.contains("     2× old_string occurs <n> times in <file>. Include more surrounding text, or set replace_all."), qPrintable(report));
+  QVERIFY2(report.contains("     1× [Exit code 2]"), qPrintable(report));
+  QVERIFY2(report.contains("     1× content: missing (expected string) (write_file 1)"), qPrintable(report));
+  QVERIFY2(report.contains("     1× there's no tool by that name (not_a_tool 1)"), qPrintable(report));
+  QVERIFY2(report.contains("     1× you declined (bash 1)"), qPrintable(report));
+  QVERIFY2(report.contains("     1× changes tried in plan mode (edit_file 1)"), qPrintable(report));
+  QVERIFY2(report.contains("     1× the same call again right after it failed (edit_file 1)"), qPrintable(report));
+  QVERIFY2(report.contains("     1× the same call as the one just before it (read_file 1)"), qPrintable(report));
+  QVERIFY2(report.contains("bash commands that a tool also does: 3 of 5 bash calls"), qPrintable(report));
+  QVERIFY2(report.contains("     2× cat, sed -n → read_file"), qPrintable(report));
+  QVERIFY2(report.contains("     1× rg → grep"), qPrintable(report));
+  for (const char* secret : {"a.cpp", "log.txt", "secret", "needle", "oops"}) {
+    QVERIFY2(!report.contains(secret), secret);
+  }
+  QCOMPARE(toolReport({}, ToolReportScope{7, {}}), QString("No tool calls were logged in the last 7 days, in every folder."));
+}
+
+void TestUnits::toolLogsAreReadByTimeAndFolder() {
+  const TempDir dir;
+  const QDateTime now = QDateTime::fromString("2026-12-06T12:00:00.000Z", Qt::ISODateWithMs);
+  auto line = [](const QString& time, const QString& cwd, const QString& tool) {
+    return QJsonDocument(QJsonObject{{"time", time}, {"session", "s"}, {"cwd", cwd}, {"tool", tool}, {"status", "ok"}, {"durationMs", 3}})
+               .toJson(QJsonDocument::Compact) +
+           "\n";
+  };
+  write(dir.file("s.jsonl"), line("2026-12-05T10:00:00.000Z", "/p/sub", "recent-here") + line("2026-12-05T10:00:00.000Z", "/pq", "recent-elsewhere") +
+                                 line("2026-10-20T10:00:00.000Z", "/p", "old-here") + "{\"time\": \"2026-12-05T1\n");
+  auto tools = [&](const ToolReportScope& scope) {
+    QStringList names;
+    for (const LoggedCall& call : readToolLogs(dir.path(), scope, now)) {
+      names << call.run.tool;
+    }
+    return names;
+  };
+  QCOMPARE(tools({30, "/p"}), QStringList{"recent-here"});
+  QCOMPARE(tools({30, {}}), QStringList({"recent-here", "recent-elsewhere"}));
+  QCOMPARE(tools({60, "/p"}), QStringList({"recent-here", "old-here"}));
+  const QList<LoggedCall> calls = readToolLogs(dir.path(), {30, "/p"}, now);
+  QCOMPARE(calls.first().cwd, QString("/p/sub"));
+  QCOMPARE(calls.first().run.durationMs, qint64(3));
 }
 
 void TestUnits::preferencesArePrivate() {

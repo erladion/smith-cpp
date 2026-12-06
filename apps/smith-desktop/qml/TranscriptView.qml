@@ -252,6 +252,7 @@ ListView {
                 id: noticeRow
                 required property string text
                 required property string level
+                required property bool monospace
                 width: ListView.view.width
                 implicitHeight: box.implicitHeight
                 Rectangle {
@@ -271,7 +272,7 @@ ListView {
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
                         color: Theme.levelColor(noticeRow.level)
-                        font.family: noticeRow.text.indexOf("\n  /") >= 0 ? Theme.mono : Theme.textFamily
+                        font.family: noticeRow.monospace || noticeRow.text.indexOf("\n  /") >= 0 ? Theme.mono : Theme.textFamily
                         font.pixelSize: Theme.smallSize
                     }
                 }
