@@ -225,8 +225,9 @@ response loops too, the turn ends there.
 It also watches the tool calls. When the model makes the same call a third time in a turn and it
 gives the same result again, Smith adds a note to that result: running it again won't change
 anything, so try something else. If a call repeats like that once more, the turn ends. A call
-whose result has changed, such as a build after an edit, doesn't count, and the count starts over
-when the conversation is compacted.
+whose result has changed, such as a build after an edit, doesn't count. A compaction lowers each
+count by one, since a call whose output was summarized away may fairly be made once more, but a
+loop that goes on across compactions still adds up.
 
 It is off by default: a response that really does repeat a passage, the same block of code four
 times say, would be cut short.
@@ -247,6 +248,14 @@ compact sooner with `compactAt`, at the top, on an endpoint or on a model:
 After compacting, the conversation is brought well below that point, so it doesn't happen again at
 the next step. Lower means a shorter conversation for the model to keep track of, and summaries more
 often, each of which leaves some detail out.
+
+The summary has fixed sections: Goal, Done (don't redo), Tried and failed, Decisions, and Now. What
+a summary leaves out, the model doesn't know happened, so it does the work again or goes back to
+what already failed; the sections keep those parts from being the ones dropped. When a conversation
+is summarized again, the earlier summary goes in whole, since it's the only record of that work.
+To keep summaries that carry the earlier ones on from growing until compacting comes back at every
+step, a summary may take a sixth of the point where compacting starts (at least about 300 words);
+one that runs over is sent back once to be shortened.
 
 ### Permissions
 

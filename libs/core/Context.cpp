@@ -19,18 +19,34 @@ const QString TRIMMED_NOTE = "[Old tool output removed to save context. Run the 
 
 } // namespace
 
+// Fixed headings, so what the agent would otherwise do again (Done, Tried and failed) isn't the part left out.
 const QString SUMMARY_INSTRUCTIONS =
     "You are summarizing a conversation between a user and a coding agent so the agent can continue the work with a "
-    "fresh context window. The agent will see only your summary plus the most recent messages.\n"
+    "fresh context window. The agent will see only your summary plus the most recent messages: whatever you leave out, "
+    "it doesn't know happened.\n"
     "\n"
-    "Write a concise summary covering:\n"
-    "- The user's goal and any requirements or preferences they stated.\n"
-    "- What has been done so far: files read, created or changed (with paths), commands run and their important results.\n"
-    "- Decisions made and why, including approaches that were tried and failed.\n"
-    "- The current state of the work and the immediate next step.\n"
+    "Write the summary under these headings, in this order, with short bullet points:\n"
     "\n"
-    "Keep exact file paths, function names, error messages and values that the agent may need. Leave out pleasantries "
-    "and anything that no longer matters. Use plain text with short bullet points.";
+    "## Goal\n"
+    "The user's goal, and every requirement or preference they stated.\n"
+    "\n"
+    "## Done (don't redo)\n"
+    "Every change already made: each file created, changed or deleted, with its path and what changed in it; and each command "
+    "whose result matters, with the result (the build passes, a test fails with this error). The agent will do again whatever "
+    "isn't here.\n"
+    "\n"
+    "## Tried and failed\n"
+    "Each approach that didn't work, why, and the error it gave. The agent will try again whatever isn't here.\n"
+    "\n"
+    "## Decisions\n"
+    "What was settled, and why.\n"
+    "\n"
+    "## Now\n"
+    "Where the work stands, and the one next step.\n"
+    "\n"
+    "Keep exact file paths, function names, error messages and values that the agent may need. If the conversation starts "
+    "with an earlier summary, carry over everything in it that still holds: it's the only record of that work. Leave out "
+    "pleasantries and anything that no longer matters. Write \"None\" under a heading with nothing to say.";
 
 qint64 estimateTokens(const QString& text) {
   return qint64(std::ceil(text.size() / CHARS_PER_TOKEN));
@@ -118,7 +134,8 @@ QString renderTranscript(const Messages& messages, int maxChars) {
     const QString text = messageText(message);
     const QString role = messageRole(message);
     if (role == "user") {
-      parts << "USER:\n" + truncateText(text, 6000);
+      // An earlier summary is the only record of what it covers: cutting its middle would lose that work.
+      parts << "USER:\n" + (text.startsWith(SUMMARY_PREFIX) ? text : truncateText(text, 6000));
     } else if (role == "assistant") {
       if (!text.isEmpty()) {
         parts << "ASSISTANT:\n" + truncateText(text, 6000);

@@ -30,6 +30,13 @@ constexpr double COMPACT_AT = 0.75;
 constexpr double TRIM_TARGET = 0.8;
 // Share of it kept verbatim (most recent messages) when summarizing.
 constexpr double TAIL_SHARE = 1.0 / 3;
+// Share of it the summary may take. Each summary carries the one before on, so without a limit they'd
+// grow until summary and kept messages alone reached the point, and every step compacted again.
+constexpr double SUMMARY_SHARE = 1.0 / 6;
+// The least a summary is allowed, however small the window.
+constexpr qint64 MIN_SUMMARY_TOKENS = 400;
+// Roughly, for English prose.
+constexpr double WORDS_PER_TOKEN = 0.75;
 
 QString formatNumber(qint64 n) {
   return QLocale(QLocale::English).toString(n);
@@ -92,7 +99,8 @@ bool Agent::compact(const CancelPtr& cancel, const QString& reason) {
 
   emitEvent(Event::Activity{"Summarizing the conversation to free context…", true});
   const int maxChars = int(std::max<double>(8000, std::floor((limit - fixedCost - 4096) * CHARS_PER_TOKEN * 0.8)));
-  const QString summary = summarize(head, maxChars, cancel);
+  const qint64 summaryTokens = std::max<qint64>(MIN_SUMMARY_TOKENS, qint64(limit * threshold * SUMMARY_SHARE));
+  const QString summary = summarize(head, maxChars, summaryTokens, cancel);
   // The checklist lives in the tool calls being summarized away; carry it over.
   const TodoList current = todos();
   const QString todoText = unfinished(current).isEmpty() ? QString() : "\n\nYour todo list so far:\n" + formatTodos(current);
@@ -140,12 +148,24 @@ QString Agent::complete(const QString& instructions, const QString& input, const
   return stripThinkTags(content);
 }
 
-QString Agent::summarize(const Messages& messages, int maxChars, const CancelPtr& cancel) {
-  const QString summary = complete(SUMMARY_INSTRUCTIONS, "Conversation to summarize:\n\n" + renderTranscript(messages, maxChars), cancel);
+QString Agent::summarize(const Messages& messages, int maxChars, qint64 maxTokens, const CancelPtr& cancel) {
+  const int words = int(maxTokens * WORDS_PER_TOKEN);
+  const QString instructions = SUMMARY_INSTRUCTIONS + QString("\n\nKeep the whole summary under %1 words.").arg(words);
+  const QString summary = complete(instructions, "Conversation to summarize:\n\n" + renderTranscript(messages, maxChars), cancel);
   if (summary.isEmpty()) {
     throw SmithError("The model returned an empty summary; the conversation was not compacted.");
   }
-  return summary;
+  if (estimateTokens(summary) <= maxTokens * 1.25) {
+    return summary;
+  }
+  // Once: a model that ignores the limit is asked to keep to it. If it still doesn't, the longer one stays.
+  const QString shorter = complete(instructions,
+                                   QString("This summary is too long: shorten it to under %1 words. Keep the headings. Keep \"Done\" and "
+                                           "\"Tried and failed\" as complete as you can, with their paths and errors; shorten the rest first.\n\n")
+                                           .arg(words) +
+                                       summary,
+                                   cancel);
+  return shorter.isEmpty() || shorter.size() >= summary.size() ? summary : shorter;
 }
 
 ModelSettings Agent::modelSettings() const {

@@ -45,6 +45,7 @@ private Q_SLOTS:
   // context helpers
   void trimOldToolResultsKeepsRecentOutputs();
   void chooseTailNeverStartsOnToolMessage();
+  void earlierSummariesAreSummarizedWhole();
 
   // sessions
   void sessionFilesArePrivate();
@@ -181,6 +182,15 @@ void TestUnits::chooseTailNeverStartsOnToolMessage() {
   // Budget fits only the last tool message, which can't stand alone.
   QCOMPARE(chooseTail(messages, 10), int(messages.size()));
   QCOMPARE(chooseTail(messages, 10000), 0);
+}
+
+void TestUnits::earlierSummariesAreSummarizedWhole() {
+  const QString summary = SUMMARY_PREFIX + QString(5000, 's') + "the middle of the summary" + QString(5000, 's') + "\n\n---\n\nNow the docs";
+  const QString long_ = QString(5000, 'q') + "the middle of a question" + QString(5000, 'q');
+  const QString transcript = renderTranscript({userMessage(summary), Message{{"role", "assistant"}, {"content", "OK"}}, userMessage(long_)}, 100000);
+  QVERIFY(transcript.contains("the middle of the summary"));
+  QVERIFY(transcript.contains("Now the docs"));
+  QVERIFY(!transcript.contains("the middle of a question"));
 }
 
 void TestUnits::sessionFilesArePrivate() {

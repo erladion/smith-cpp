@@ -247,7 +247,8 @@ private:
   // Whether it compacted.
   bool maybeCompact(const CancelPtr& cancel);
   bool compact(const CancelPtr& cancel, const QString& reason);
-  QString summarize(const Messages& messages, int maxChars, const CancelPtr& cancel);
+  // A summary of `messages` (shown to the model as at most maxChars), in about maxTokens.
+  QString summarize(const Messages& messages, int maxChars, qint64 maxTokens, const CancelPtr& cancel);
 
   void append(const Message& message);
   void replaceHistory(const Messages& messages);

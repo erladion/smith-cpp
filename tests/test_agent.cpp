@@ -69,6 +69,8 @@ private Q_SLOTS:
   void configParamsGoWithRequests();
   void loopingResponsesAreStopped();
   void repeatedToolCallsAreStopped();
+  void repeatsStillCountAfterCompacting();
+  void longSummariesAreShortened();
   void compactAtComesFromTheConfig();
 
   // Additions.
@@ -343,6 +345,7 @@ void TestAgent::compactsWhenContextFills() {
   const QJsonObject summary = m_pFake->requests()[0];
   QVERIFY(!summary.contains("stream"));
   QVERIFY_MATCH(messagesOf(summary)[1].toObject().value("content").toString(), "question 0");
+  QVERIFY_MATCH(messagesOf(summary)[0].toObject().value("content").toString(), "## Done \\(don't redo\\)\n[^#]*## Tried and failed");
 
   // The real request starts with the summary and keeps the latest question.
   const QJsonArray sent = messagesOf(m_pFake->requests()[1]);
@@ -1310,6 +1313,64 @@ void TestAgent::repeatedToolCallsAreStopped() {
   for (const QString& result : toolResults(m_pFake->requests()[4])) {
     QVERIFY_NO_MATCH(result, "Smith:");
   }
+}
+
+void TestAgent::repeatsStillCountAfterCompacting() {
+  write(m_pDir->file("notes.txt"), "a\n");
+  auto read = [](const QString& id) { return FakeServer::stream({FakeServer::callDelta(0, id, "read_file", {{"path", "notes.txt"}})}, "tool_calls"); };
+  const QString filler(4000, 'w');
+  m_pFake->setScript({
+      read("r1"),
+      read("r2"),
+      FakeServer::failure(400, QJsonObject{{"code", 400},
+                                           {"message", "the request exceeds the available context size, try increasing it"},
+                                           {"type", "exceed_context_size_error"},
+                                           {"n_prompt_tokens", 9000},
+                                           {"n_ctx", 8192}}),
+      FakeServer::plain("Summary of the earlier tasks."),
+      read("r3"),
+      read("r4"),
+      FakeServer::text("Done."),
+  });
+  auto h = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) {
+    options.history = {userMessage("first task " + filler), assistant("did the first task " + filler), userMessage("second task " + filler),
+                       assistant("did the second task " + filler)};
+    options.settingsFor = [](const QString&, const QString&) {
+      ModelSettings settings;
+      settings.loopDetection = true;
+      return settings;
+    };
+  });
+  h->agent->send("check the notes", makeCancel());
+
+  QCOMPARE(m_pFake->requests().size(), 7);
+  QVERIFY(hasNotice(h->events, "Summarized"));
+  // Two reads before compacting, two after: one of them is forgiven, so the fourth is the third that counts.
+  const QStringList results = toolResults(m_pFake->requests()[6]);
+  QVERIFY_NO_MATCH(results[results.size() - 2], "Smith:");
+  QVERIFY_MATCH(results.last(), "\\[Smith: this exact call has now given this exact result 3 times");
+}
+
+void TestAgent::longSummariesAreShortened() {
+  Messages history;
+  for (int i = 0; i < 6; i++) {
+    history << userMessage(QString("question %1 ").arg(i) + QString(1500, 'x'));
+    history << assistant(QString("answer %1 ").arg(i) + QString(1500, 'y'));
+  }
+  m_pFake->setScript({FakeServer::plain("## Done (don't redo)\n" + QString(6000, 'z')), FakeServer::plain("## Done (don't redo)\nShort."),
+                      FakeServer::text("Done.")});
+  auto h = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) {
+    options.history = history;
+    options.contextSize = 4000;
+  });
+  h->agent->send("latest question", makeCancel());
+
+  QCOMPARE(m_pFake->requests().size(), 3);
+  // 4000 tokens, compacting at 75%: a sixth of that is 500 tokens, about 375 words.
+  QVERIFY_MATCH(messagesOf(m_pFake->requests()[0])[0].toObject().value("content").toString(), "Keep the whole summary under 375 words\\.$");
+  QVERIFY_MATCH(messagesOf(m_pFake->requests()[1])[1].toObject().value("content").toString(), "^This summary is too long: shorten it to under 375 words");
+  const QString start = messagesOf(m_pFake->requests()[2])[1].toObject().value("content").toString();
+  QVERIFY(start.startsWith(SUMMARY_PREFIX + "## Done (don't redo)\nShort."));
 }
 
 void TestAgent::compactAtComesFromTheConfig() {

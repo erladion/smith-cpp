@@ -35,6 +35,18 @@ constexpr int REPEAT_LIMIT = 3;
 const QString REPEAT_NOTE = "[Smith: this exact call has now given this exact result %1 times this turn. Running it again won't change "
                             "anything. Don't repeat it: try something different, or answer with what you have and say what's in the way.]";
 
+// After a compaction, a call whose output was summarized away may fairly be made once more: each count
+// drops by one rather than starting over, so a loop that runs on across compactions still adds up.
+void forgiveOneRepeat(QHash<QString, int>& repeats) {
+  for (auto it = repeats.begin(); it != repeats.end();) {
+    if (--it.value() <= 0) {
+      it = repeats.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
 // A call and what came of it: the same key means the same call came back the same.
 QString repeatKey(const QString& name, const QString& args, const ToolResult& result) {
   const QJsonDocument parsed = QJsonDocument::fromJson(args.toUtf8());
@@ -455,8 +467,8 @@ void Agent::loop(const CancelPtr& cancel) {
   bool reminded = false;
   // After a response that looped, the note for the next request; a second loop in a row ends the turn.
   QString loopNote;
-  // With loop detection: how often each call gave each result, until the history is compacted; and whether
-  // the model was already told it's repeating a call, after which one more such call ends the turn.
+  // With loop detection: how often each call gave each result this turn; and whether the model was
+  // already told it's repeating a call, after which one more such call ends the turn.
   QHash<QString, int> repeats;
   bool toldOfRepeat = false;
   // Images tools opened, for the message before the next request; and whether that request has them.
@@ -472,7 +484,7 @@ void Agent::loop(const CancelPtr& cancel) {
       toShow.clear();
     }
     if (maybeCompact(cancel)) {
-      repeats.clear();
+      forgiveOneRepeat(repeats);
     }
 
     StreamedResponse response;
@@ -502,7 +514,7 @@ void Agent::loop(const CancelPtr& cancel) {
       if (!compact(cancel, "overflow")) {
         throw;
       }
-      repeats.clear();
+      forgiveOneRepeat(repeats);
       continue;
     }
     retriedOverflow = false;
