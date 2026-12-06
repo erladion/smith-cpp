@@ -24,6 +24,11 @@ constexpr int GIT_TIMEOUT_MS = 300000;
 // File names as given: no globs or other pathspec magic.
 const QMap<QString, QString> LITERAL{{"GIT_LITERAL_PATHSPECS", "1"}};
 
+// GCC's false "may be used uninitialized" for std::optional (its bug 80635), here with the sanitizers on.
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wmaybe-uninitialized"
+#endif
 GitResult runGit(const QString& dir, const QStringList& args, const QMap<QString, QString>& extraEnv, const std::optional<QByteArray>& input) {
   QProcessEnvironment env = hostEnv();
   // Set when Smith itself runs from a git hook; they'd point every command at that repository.
@@ -47,6 +52,9 @@ GitResult runGit(const QString& dir, const QStringList& args, const QMap<QString
   // -z output is NUL-separated: utf8() keeps the NULs.
   return GitResult{result.crashed ? -1 : result.exitCode, utf8(result.out), utf8(result.err)};
 }
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC diagnostic pop
+#endif
 
 // Files named in git's -z output for --name-status and --numstat (no renames).
 QList<FileChange> parseChanges(const QString& nameStatus, const QString& numstat) {
