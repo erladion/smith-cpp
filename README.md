@@ -829,6 +829,12 @@ of the build. It comes from `git describe` at every build:
 Without git (a source archive) it's the version in `project()` alone. To release, set that version
 and tag the commit with it: `git tag v0.2.0 && git push origin v0.2.0`.
 
+Pushing the tag also makes a GitHub release (`.github/workflows/release.yml`) with
+`smith-v0.2.0.bundle` attached: the whole repository in one file, for a computer without network
+access. `git clone smith-v0.2.0.bundle` makes a clone you can keep your own commits on; for a later
+version, `git fetch <new bundle> 'refs/heads/*:refs/remotes/origin/*' 'refs/tags/*:refs/tags/*'`
+and `git rebase origin/main`.
+
 ### Tests
 
 ```sh
