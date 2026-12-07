@@ -59,6 +59,7 @@ private Q_SLOTS:
   void everyToolCallIsLogged();
   void todoWriteAndReminder();
   void noReminderForTheUsersStepsOrAnOldList();
+  void todoReminderCanBeTurnedOff();
   void checklistSurvivesResumeAndCompaction();
   void askUserOnlyWithAWayToAsk();
   void askUserWaitsForAnswer();
@@ -1209,6 +1210,24 @@ void TestAgent::noReminderForTheUsersStepsOrAnOldList() {
   QVERIFY(!hasNotice(old->events, "Reminded"));
 }
 
+void TestAgent::todoReminderCanBeTurnedOff() {
+  m_pFake->setScript({
+      FakeServer::stream(FakeServer::toolCallDeltas("todo_write", {{"todos", todoArray({{"Step one", "completed"}, {"Step two", "pending"}})}}),
+                         "tool_calls"),
+      FakeServer::text("Step one is done."),
+  });
+  auto h = make(ApprovalDecision::Allow, [](AgentOptions& options, Harness&) {
+    options.settingsFor = [](const QString&, const QString&) {
+      ModelSettings settings;
+      settings.todoReminder = false;
+      return settings;
+    };
+  });
+  h->agent->send("do step one, then stop", makeCancel());
+  QCOMPARE(m_pFake->requests().size(), 2);
+  QVERIFY(!hasNotice(h->events, "Reminded"));
+}
+
 void TestAgent::configParamsGoWithRequests() {
   QStringList asked;
   m_pFake->setScript({FakeServer::text("Hi.")});
@@ -1404,7 +1423,7 @@ void TestAgent::longSummariesAreShortened() {
 }
 
 void TestAgent::compactAtComesFromTheConfig() {
-  // About half the window.
+  // Under Smith's threshold, with room for the system prompt to grow.
   Messages history;
   for (int i = 0; i < 6; i++) {
     history << userMessage(QString("question %1 ").arg(i) + QString(1500, 'x'));
@@ -1413,7 +1432,7 @@ void TestAgent::compactAtComesFromTheConfig() {
   auto withCompactAt = [&](std::optional<double> compactAt) {
     return [&history, compactAt](AgentOptions& options, Harness&) {
       options.history = history;
-      options.contextSize = 10000;
+      options.contextSize = 12000;
       options.settingsFor = [compactAt](const QString&, const QString&) {
         ModelSettings settings;
         settings.compactAt = compactAt;

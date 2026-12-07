@@ -110,8 +110,9 @@ ToolDef createTodoTool(std::function<void(const TodoList&)> onUpdate) {
   tool.description = "Keep a checklist for a task with several steps. Write it before you start (all pending, or the first in_progress), and write it "
                      "again whenever a step starts or finishes: mark a step completed as soon as it's done and the next one in_progress, one at a "
                      "time. A step only the user can do (a manual test, a decision, something you have no access to) is waiting: mark it so "
-                     "and end your turn by telling them what you need. Send the whole list every time. Skip it for a task you can do in one "
-                     "or two steps.";
+                     "and end your turn by telling them what you need. When the user wants to check each step, or to be asked before you go "
+                     "on, mark the steps after the one you just did waiting before you stop. Send the whole list every time. Skip it for a "
+                     "task you can do in one or two steps.";
   tool.schema = todoSchema();
   tool.readOnly = true;
   tool.summarize = [](const QJsonObject& input) { return todoProgress(todosFrom(input)); };

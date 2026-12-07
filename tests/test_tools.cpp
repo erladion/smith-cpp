@@ -858,7 +858,7 @@ void TestTools::configModelSettings() {
   const QString file = m_pDir->file("models.json");
   write(file, R"({
   "models": {
-    "qwen3*": { "params": { "top_k": 20, "chat_template_kwargs": { "a": 1 } }, "loopDetection": true, "compactAt": 0.5 },
+    "qwen3*": { "params": { "top_k": 20, "chat_template_kwargs": { "a": 1 } }, "loopDetection": true, "todoReminder": false, "compactAt": 0.5 },
     "*": { "params": { "top_k": 40 } },
     "Qwen3-Exact": { "params": { "min_p": 0 } }
   },
@@ -874,6 +874,10 @@ void TestTools::configModelSettings() {
   QCOMPARE(settings.params, QJsonObject({{"presence_penalty", 1.5}, {"top_k", 20}, {"chat_template_kwargs", QJsonObject{{"a", 1}, {"b", 2}}}}));
   QCOMPARE(settings.loopDetection, std::optional<bool>(true));
   QCOMPARE(settings.compactAt, std::optional<double>(0.5));
+  QCOMPARE(settings.todoReminder, std::optional<bool>(false));
+  QCOMPARE(config.settingsFor("gpu", "llama").todoReminder, std::optional<bool>(true));
+  QCOMPARE(loadConfig(writeConfig(m_pDir->path(), "noremind.json", {{"todoReminder", false}})).settingsFor({}, "m").todoReminder,
+           std::optional<bool>(false));
   QCOMPARE(config.settingsFor("gpu", "llama").compactAt, std::optional<double>(0.6));
   QCOMPARE(config.settingsFor({}, "llama").compactAt, std::nullopt);
   settings = config.settingsFor("gpu", "qwen3-exact");

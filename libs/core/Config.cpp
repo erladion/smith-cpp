@@ -168,7 +168,7 @@ private:
 // Fields Smith writes itself; the config can't replace them.
 const QStringList RESERVED_PARAMS = {"model", "messages", "stream", "stream_options", "tools", "parallel_tool_calls"};
 
-// "params", "loopDetection" and "compactAt", on an endpoint or a "models" entry.
+// "params", "loopDetection", "todoReminder" and "compactAt", on an endpoint or a "models" entry.
 ModelSettings modelSettings(const QJsonObject& raw, const QString& path, Checker& check) {
   ModelSettings settings;
   if (const auto params = check.object(raw, "params", path)) {
@@ -180,6 +180,7 @@ ModelSettings modelSettings(const QJsonObject& raw, const QString& path, Checker
     settings.params = *params;
   }
   settings.loopDetection = check.boolean(raw, "loopDetection", path);
+  settings.todoReminder = check.boolean(raw, "todoReminder", path);
   settings.compactAt = check.number(raw, "compactAt", path, false, 0.1, 0.95);
   return settings;
 }
@@ -301,11 +302,15 @@ const Endpoint* Config::findEndpoint(const QString& name) const {
 ModelSettings Config::settingsFor(const QString& endpoint, const QString& model) const {
   ModelSettings out;
   out.loopDetection = loopDetection;
+  out.todoReminder = todoReminder;
   out.compactAt = compactAt;
   auto apply = [&out](const ModelSettings& settings) {
     out.params = Json::overlay(out.params, settings.params);
     if (settings.loopDetection) {
       out.loopDetection = settings.loopDetection;
+    }
+    if (settings.todoReminder) {
+      out.todoReminder = settings.todoReminder;
     }
     if (settings.compactAt) {
       out.compactAt = settings.compactAt;
@@ -373,7 +378,7 @@ Config loadConfig(const QString& file) {
   Checker check;
   check.strict(root,
                {"default", "maxSteps", "subagents", "toolLog", "theme", "codeStream", "showReasoning", "sandbox", "protectRunLater", "commitTool", "screenshotTool", "memory", "permissions", "loopDetection",
-                "compactAt", "models", "endpoints"},
+                "todoReminder", "compactAt", "models", "endpoints"},
                {});
 
   config.defaultEndpoint = check.string(root, "default", {}).value_or(QString());
@@ -405,6 +410,7 @@ Config loadConfig(const QString& file) {
     config.sandbox = sandboxConfig(*sandbox, check);
   }
   config.loopDetection = check.boolean(root, "loopDetection", {}).value_or(false);
+  config.todoReminder = check.boolean(root, "todoReminder", {}).value_or(true);
   config.compactAt = check.number(root, "compactAt", {}, false, 0.1, 0.95);
   if (const auto models = check.object(root, "models", {})) {
     // In the file's order, so the first pattern that matches is the first written.
@@ -421,7 +427,7 @@ Config loadConfig(const QString& file) {
         continue;
       }
       const QJsonObject raw = models->value(name).toObject();
-      check.strict(raw, {"params", "loopDetection", "compactAt"}, path);
+      check.strict(raw, {"params", "loopDetection", "todoReminder", "compactAt"}, path);
       config.models.append(ModelEntry{name, modelSettings(raw, path, check)});
     }
   }
@@ -446,7 +452,7 @@ Config loadConfig(const QString& file) {
         continue;
       }
       const QJsonObject raw = it.value().toObject();
-      check.strict(raw, {"baseURL", "apiKey", "apiKeyEnv", "model", "contextSize", "params", "loopDetection", "compactAt"}, path);
+      check.strict(raw, {"baseURL", "apiKey", "apiKeyEnv", "model", "contextSize", "params", "loopDetection", "todoReminder", "compactAt"}, path);
       Endpoint endpoint;
       endpoint.name = it.key();
       const auto baseUrl = check.string(raw, "baseURL", path);

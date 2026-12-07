@@ -25,6 +25,8 @@ struct ModelSettings {
   QJsonObject params;
   // Whether a response that keeps repeating itself is stopped; unset leaves it to the level above.
   std::optional<bool> loopDetection;
+  // Whether the model is reminded of unfinished todos when it stops; unset leaves it to the level above.
+  std::optional<bool> todoReminder;
   // How full the context window gets (0.1 to 0.95) before the conversation is compacted; unset leaves it to the level above.
   std::optional<double> compactAt;
 };
@@ -87,6 +89,8 @@ struct Config {
   QStringList deny;
   // Off unless the config turns it on, here, for an endpoint, or for a model.
   bool loopDetection = false;
+  // On unless the config turns it off, here, for an endpoint, or for a model.
+  bool todoReminder = true;
   // Unset: Smith's own default.
   std::optional<double> compactAt;
   // In the file's order.
@@ -96,7 +100,7 @@ struct Config {
 
   const Endpoint* findEndpoint(const QString& name) const;
   // What applies to `model` on the endpoint named `endpoint` (empty for a server given by URL): the
-  // top level, then the endpoint, then the model's entry, each over the one before. loopDetection is always set.
+  // top level, then the endpoint, then the model's entry, each over the one before. loopDetection and todoReminder are always set.
   ModelSettings settingsFor(const QString& endpoint, const QString& model) const;
 };
 

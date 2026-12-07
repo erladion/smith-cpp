@@ -159,9 +159,11 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `endpoints.<name>.contextSize` | | The context window in tokens, for a server that doesn't report it. |
 | `endpoints.<name>.params` | | Fields sent with every request to this server, such as [sampling settings](#sampling-settings-and-loops). |
 | `endpoints.<name>.loopDetection` | | `loopDetection` for this server. |
+| `endpoints.<name>.todoReminder` | | `todoReminder` for this server. |
 | `endpoints.<name>.compactAt` | | `compactAt` for this server. |
-| `models.<name>` | | `params`, `loopDetection` and `compactAt` for a model on any server. `<name>` is its name, or a pattern such as `"qwen3*"`. |
+| `models.<name>` | | `params`, `loopDetection`, `todoReminder` and `compactAt` for a model on any server. `<name>` is its name, or a pattern such as `"qwen3*"`. |
 | `loopDetection` | `false` | Stop a response, or a run of tool calls, that keeps [repeating itself](#sampling-settings-and-loops), and ask the model to move on. |
+| `todoReminder` | `true` | When the model stops with steps of its [todo list](#todo-reminders) left, point it back to them, once a turn. |
 | `compactAt` | `0.75` | How full the context window gets, from `0.1` to `0.95`, before Smith [compacts the conversation](#compacting-sooner). |
 | `maxSteps` | `50` | Model calls allowed per message you send. |
 | `subagents` | `true` | Whether the model can hand work to sub-agents (the `task` tool). |
@@ -236,6 +238,18 @@ loop that goes on across compactions still adds up.
 
 It is off by default: a response that really does repeat a passage, the same block of code four
 times say, would be cut short.
+
+### Todo reminders
+
+Small models often stop halfway through a plan. When the model ends its turn with steps of its todo
+list still pending or in progress, and it changed the list during the turn, Smith reminds it of
+them once. A step marked waiting (on you: a manual test, a decision) doesn't count, so the model
+stops there without being pushed.
+
+If you ask the model to stop after each step, so you can check it or say go on, it is told to mark
+the steps after the one it did as waiting; the reminder tells it the same if it forgets. A model
+that follows plans well doesn't need the reminder: turn it off with `"todoReminder": false`, at the
+top, on an endpoint or on a model.
 
 ### Compacting sooner
 

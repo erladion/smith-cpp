@@ -548,12 +548,14 @@ void Agent::loop(const CancelPtr& cancel) {
       // once a turn. Not for steps waiting on the user: stopping there is right.
       const TodoList current = todos();
       const TodoList left = actionable(current);
-      if (!left.isEmpty() && current != atStart && !reminded && response.finishReason != "length") {
+      const bool remind = modelSettings().todoReminder.value_or(true);
+      if (remind && !left.isEmpty() && current != atStart && !reminded && response.finishReason != "length") {
         reminded = true;
         emitEvent(Event::Notice{NoticeLevel::Info, QString("Reminded the agent of %1.").arg(plural(left.size(), "unfinished todo"))});
         append(userMessage(TODO_REMINDER + "\n" + formatTodos(current) +
                            "\n\nContinue with them. If they're done or no longer needed, update the list with todo_write. If one needs the "
-                           "user (a manual test, a decision), mark it waiting and tell them what you need."));
+                           "user (a manual test, a decision), mark it waiting and tell them what you need. If the user asked you to stop "
+                           "here (to check this step, or before going on), mark the rest waiting and end your turn."));
         continue;
       }
       if (response.finishReason == "length") {
