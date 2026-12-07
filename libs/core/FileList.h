@@ -6,6 +6,8 @@
 #include <QString>
 #include <QStringList>
 
+#include <optional>
+
 namespace Smith {
 
 struct SpawnSpec;
@@ -30,8 +32,9 @@ QStringList ripgrepListArgs();
 // `find` listing what `walk` would.
 QStringList findArgs();
 
-// Runs a file lister in `base` and returns the paths it prints, one per line.
-QList<FileEntry> listFiles(const SpawnSpec& spec, const QString& base, const CancelPtr& cancel);
+// Runs a file lister in `base` and returns the paths it prints, one per line;
+// nullopt when it couldn't run: it didn't start, or failed with an error and listed nothing.
+std::optional<QList<FileEntry>> listFiles(const SpawnSpec& spec, const QString& base, const CancelPtr& cancel);
 
 // The project's files for you to pick from (@ mentions): with ripgrep when
 // it's installed, so .gitignored ones are left out, else walked. Relative,

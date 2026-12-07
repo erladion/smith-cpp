@@ -110,6 +110,20 @@ QStringList pathFoldersInHome() {
   return folders;
 }
 
+// The folder a path is in, or the path itself for a folder.
+QString folderOf(const QString& path) {
+  return isDirectory(path) ? path : QFileInfo(path).path();
+}
+
+// The folder to show for a program: the one above its "bin", where its libraries
+// usually are too, as for PATH folders in home; else its own.
+QString folderToShow(const QString& program) {
+  const QString dir = QFileInfo(program).path();
+  const QString parent = QFileInfo(dir).path();
+  const bool tooBroad = parent == "/" || parent == homeDir() || parent == homeDir() + "/.local" || HIDDEN_SYSTEM_DIRS.contains(parent);
+  return QFileInfo(dir).fileName() == "bin" && !tooBroad ? parent : dir;
+}
+
 bool systemdScopes() {
   static const bool works = []() {
     SpawnSpec spec{"systemd-run", {"--user", "--scope", "--quiet", "-p", "TasksMax=100", "true"}, hostEnv(), {}, {}};
@@ -273,7 +287,7 @@ public:
             "environment: tokens and keys aren't there. If a command needs one, ask the user; they can pass it with sandbox.env in the config."};
   }
 
-  std::optional<QString> explainFailure(const QString&, const QString&) const override { return std::nullopt; }
+  std::optional<FailureNote> explainFailure(const QString&, const QString&) const override { return std::nullopt; }
 
   void dispose() override {}
 
@@ -284,9 +298,19 @@ private:
 
 class BwrapSandbox : public Sandbox {
 public:
-  BwrapSandbox(bool network, const std::optional<Limits>& limits, const HomeView& home, const QStringList& extraEnv)
+  BwrapSandbox(bool network, const std::optional<Limits>& limits, const HomeView& home, const QStringList& show, const QStringList& extraEnv)
       : m_network(network), m_extraEnv(extraEnv) {
     m_home.show = pathFoldersInHome() + home.show;
+    for (const QString& dir : show) {
+      // The session's own sockets (the bus, the keyring, an ssh agent) stay out, even read-only: connecting needs no write.
+      if (isWithin("/run/user", dir)) {
+        m_warnings << QString("%1 (sandbox.show) is skipped: /run/user holds your session's sockets, which commands could connect to.").arg(dir);
+      } else if (!pathExists(dir)) {
+        m_warnings << QString("%1 (sandbox.show) doesn't exist; it's skipped.").arg(dir);
+      } else {
+        m_home.show << dir;
+      }
+    }
     m_home.writable = home.writable;
     for (const QString& dir : home.writable) {
       if (!QDir().mkpath(dir)) {
@@ -434,37 +458,24 @@ public:
     };
   }
 
-  std::optional<QString> explainFailure(const QString& output, const QString& project) const override {
+  std::optional<FailureNote> explainFailure(const QString& output, const QString& project) const override {
     if (READ_ONLY.match(output).hasMatch()) {
-      return QString("[Sandbox: only the working directory, /tmp and the private home folder are writable; the path above is outside them. "
-                     "Write inside the working directory or /tmp instead (e.g. a build or cache folder there). If a tool insists on a folder "
-                     "in home, the user can share it with sandbox.home.writable in the config.]");
+      return FailureNote{"[Sandbox: only the working directory, /tmp and the private home folder are writable; the path above is outside them. "
+                         "Write inside the working directory or /tmp instead (e.g. a build or cache folder there). If a tool insists on a folder "
+                         "in home, the user can share it with sandbox.home.writable in the config.]",
+                         "A command tried to write outside the project, which the sandbox doesn't allow. If a tool needs a folder in your home, "
+                         "add it to sandbox.home.writable in ~/.config/smith/config.json."};
     }
     if (const auto note = networkNote(output, network())) {
+      return FailureNote{*note, "A command needed the network, which is off in the sandbox. /network on turns it on for this session."};
+    }
+    if (const auto note = hiddenProgram(output, project)) {
       return note;
     }
-    // A file in the hidden part of home that a command expected to find.
-    const QString home = homeDir();
-    static const QRegularExpression tildeRef(R"((^|[\s'"])~/)");
-    static const QRegularExpression pathRef(R"((?:~|/)[^\s'":]+)");
-    for (const QString& line : output.split('\n')) {
-      if (!line.contains("No such file or directory") || !(line.contains(home + "/") || tildeRef.match(line).hasMatch())) {
-        continue;
-      }
-      auto it = pathRef.globalMatch(line);
-      while (it.hasNext()) {
-        QString path = it.next().captured(0);
-        if (path.startsWith("~")) {
-          path = home + path.mid(1);
-        }
-        if (hiddenHomePath(path, project)) {
-          return QString("[Sandbox: the home folder is hidden apart from the working directory and a few shown folders, so that file may exist "
-                         "but isn't visible here. Ask the user if you need it; they can show folders with sandbox.home.show.]");
-        }
-      }
-      break;
+    if (const auto note = hiddenLibrary(output, project)) {
+      return note;
     }
-    return std::nullopt;
+    return hiddenFile(output, project);
   }
 
   void dispose() override {
@@ -504,6 +515,134 @@ private:
       }
     }
     return true;
+  }
+
+  // The folder that keeps a path on this machine from commands: "/mnt" for /mnt/apps/rg, the home
+  // folder for a hidden file in it; empty when commands see it. A path counts as hidden when
+  // it or where its symlinks lead is: commands go through the path itself.
+  QString hiddenBy(const QString& file, const QString& project) const {
+    const QString real = QFileInfo(file).canonicalFilePath();
+    for (const QString& path : {file, real}) {
+      if (path.isEmpty()) {
+        continue;
+      }
+      bool shown = false;
+      for (const QString& dir : QStringList{project} + readOnlyPaths() + m_home.show + m_home.writable) {
+        shown = shown || isWithin(dir, path) || isWithin(realPath(dir), path);
+      }
+      if (shown) {
+        continue;
+      }
+      // Home first: it's the closer one where it sits under another (a test's home in /tmp).
+      if (isWithin(homeDir(), path)) {
+        return homeDir();
+      }
+      for (const QString& dir : HIDDEN_SYSTEM_DIRS) {
+        if (isWithin(dir, path)) {
+          return dir;
+        }
+      }
+    }
+    return {};
+  }
+
+  // What the user can add to the config so commands see `folder`.
+  static QString showHint(const QString& folder) {
+    const QString key = isWithin(homeDir(), folder) ? "sandbox.home.show" : "sandbox.show";
+    return QString("To let commands read it, add \"%1\" to %2 in ~/.config/smith/config.json.").arg(tildify(folder), key);
+  }
+
+  static QString hiddenWhat(const QString& by) { return by == homeDir() ? QString("hides most of your home folder") : "hides " + by; }
+
+  // A command the shell couldn't find that is installed on this machine, where the sandbox hides it.
+  std::optional<FailureNote> hiddenProgram(const QString& output, const QString& project) const {
+    static const QRegularExpression notFound(R"(([\w.+-]+): command not found)");
+    auto it = notFound.globalMatch(output);
+    while (it.hasNext()) {
+      const QString name = it.next().captured(1);
+      const QString file = which(name);
+      const QString by = file.isEmpty() ? QString() : hiddenBy(file, project);
+      if (by.isEmpty()) {
+        continue;
+      }
+      const QString folder = folderToShow(file);
+      return FailureNote{QString("[Sandbox: %1 is installed on this machine (%2), but the sandbox %3, so commands can't run it. Don't try to "
+                                 "install it or work around it: do without it, or tell the user, who can make it visible.]")
+                             .arg(name, file, hiddenWhat(by)),
+                         QString("Commands can't run %1: it's at %2, and the sandbox %3. %4").arg(name, file, hiddenWhat(by), showHint(folder))};
+    }
+    return std::nullopt;
+  }
+
+  // A library a program couldn't load that is on LD_LIBRARY_PATH, in a folder the sandbox hides.
+  std::optional<FailureNote> hiddenLibrary(const QString& output, const QString& project) const {
+    static const QRegularExpression missing(R"((?:([^\s:]+): )?error while loading shared libraries: ([^\s:]+): cannot open shared object file)");
+    const QRegularExpressionMatch match = missing.match(output);
+    if (!match.hasMatch()) {
+      return std::nullopt;
+    }
+    const QString program = match.captured(1).isEmpty() ? QString("A program") : QFileInfo(match.captured(1)).fileName();
+    const QString library = match.captured(2);
+    for (const QString& dir : qEnvironmentVariable("LD_LIBRARY_PATH").split(':', Qt::SkipEmptyParts)) {
+      const QString file = dir + "/" + library;
+      const QString by = pathExists(file) ? hiddenBy(file, project) : QString();
+      if (by.isEmpty()) {
+        continue;
+      }
+      return FailureNote{QString("[Sandbox: %1 needs %2, which is in %3 on this machine, but the sandbox %4, so it can't start here. Don't try "
+                                 "to install or build it: do without it, or tell the user, who can make the folder visible.]")
+                             .arg(program, library, dir, hiddenWhat(by)),
+                         QString("%1 can't start in the sandbox: it needs %2 from %3, and the sandbox %4. %5")
+                             .arg(program, library, dir, hiddenWhat(by), showHint(dir))};
+    }
+    return std::nullopt;
+  }
+
+  // A file a command expected to find, in a folder the sandbox hides: your home, /mnt, /media or /run.
+  std::optional<FailureNote> hiddenFile(const QString& output, const QString& project) const {
+    const QString home = homeDir();
+    static const QRegularExpression pathRef(R"((?:~|/)[^\s'":]+)");
+    for (const QString& line : output.split('\n')) {
+      if (!line.contains("No such file or directory")) {
+        continue;
+      }
+      auto it = pathRef.globalMatch(line);
+      while (it.hasNext()) {
+        const QRegularExpressionMatch match = it.next();
+        QString path = match.captured(0);
+        // Only a path that starts a word: not "/b" in src/b or "~/b" in a~/b.
+        const int at = match.capturedStart(0);
+        if (at > 0 && !QString(" '\"(=").contains(line[at - 1])) {
+          continue;
+        }
+        if (path.startsWith("~/")) {
+          path = home + path.mid(1);
+        }
+        const QString by = hiddenBy(path, project);
+        // /tmp and /var/tmp are the sandbox's own: a file missing there is missing there.
+        if (by.isEmpty() || by == "/tmp" || by == "/var/tmp") {
+          continue;
+        }
+        const bool exists = pathExists(path);
+        if (by == home) {
+          if (!hiddenHomePath(path, project)) {
+            continue;
+          }
+          return FailureNote{"[Sandbox: the home folder is hidden apart from the working directory and a few shown folders, so that file may "
+                             "exist but isn't visible here. Ask the user if you need it; they can show folders with sandbox.home.show.]",
+                             exists ? QString("A command looked for %1, which the sandbox hides. %2").arg(tildify(path), showHint(folderOf(path)))
+                                    : QString()};
+        }
+        if (!exists) {
+          continue;
+        }
+        return FailureNote{QString("[Sandbox: %1 exists on this machine, but the sandbox hides %2, so commands can't see it. Ask the user if you "
+                                   "need it; they can make it visible.]")
+                               .arg(path, by),
+                           QString("A command looked for %1, but the sandbox hides %2. %3").arg(path, by, showHint(folderOf(path)))};
+      }
+    }
+    return std::nullopt;
   }
 
   // The host folder behind the sandbox's /tmp, /var/tmp and home: private to this run, removed at exit.
@@ -561,6 +700,94 @@ void Sandbox::setReadOnlyPaths(const QStringList& paths) {
   m_readOnlyPaths = paths;
 }
 
+QStringList Sandbox::warnings() const {
+  QMutexLocker lock(&m_mutex);
+  return m_warnings;
+}
+
+FastTools Sandbox::usableFastTools(const QString& project) {
+  QMutexLocker checking(&m_fastToolsMutex);
+  if (!m_fastTools) {
+    QStringList warnings;
+    m_fastTools = runnableFastTools(*this, fastTools(), project, warnings);
+    QMutexLocker lock(&m_mutex);
+    m_warnings << warnings;
+  }
+  return *m_fastTools;
+}
+
+namespace {
+
+// Why a program on PATH doesn't start in the sandbox, as far as where it lives tells,
+// and what to add to the config so it does.
+QString notStartingBecause(const QString& file) {
+  const QString real = QFileInfo(file).canonicalFilePath();
+  const QString show = folderToShow(real.isEmpty() ? file : real);
+  for (const QString& path : {file, real}) {
+    for (const QString& dir : HIDDEN_SYSTEM_DIRS) {
+      if (!path.isEmpty() && isWithin(dir, path)) {
+        return QString("the sandbox hides %1. To let commands use it, add \"%2\" to sandbox.show in ~/.config/smith/config.json").arg(dir, show);
+      }
+    }
+  }
+  if (isWithin(homeDir(), real.isEmpty() ? file : real)) {
+    return QString("the sandbox shows only the folders on PATH and in sandbox.home.show from your home folder. To let commands use it, add "
+                   "\"%1\" to sandbox.home.show in ~/.config/smith/config.json")
+        .arg(tildify(show));
+  }
+  return "it doesn't start there; a library it needs may be hidden";
+}
+
+} // namespace
+
+FastTools runnableFastTools(Sandbox& sandbox, const FastTools& found, const QString& project, QStringList& warnings) {
+  if (sandbox.type() == SandboxType::Container) {
+    return {};
+  }
+  if (!sandbox.active()) {
+    return found;
+  }
+  QStringList quoted;
+  for (const QString& file : {found.rg, found.fd, found.jq}) {
+    if (!file.isEmpty()) {
+      quoted << shellQuote(file);
+    }
+  }
+  if (quoted.isEmpty()) {
+    return found;
+  }
+  // One sandboxed run for all of them: each that answers --version is printed back.
+  const QString script = "for p in " + quoted.join(' ') + "; do \"$p\" --version >/dev/null 2>&1 </dev/null && printf '%s\\n' \"$p\"; done";
+  RunOptions options;
+  options.timeoutMs = 15000;
+  ProcessResult result;
+  try {
+    result = runProcess(sandbox.spawnSpec(script, project), options);
+  } catch (const SmithError&) {
+    result.started = false;
+  }
+  if (!result.started || result.stoppedBy != ProcessResult::Stop::None) {
+    // Nothing known for sure: the standard tools give right answers, only slower.
+    return {};
+  }
+  const QStringList runs = utf8(result.out).split('\n', Qt::SkipEmptyParts);
+  FastTools usable;
+  auto check = [&](const QString& file, QString& slot, const QString& name, const QString& instead) {
+    if (file.isEmpty()) {
+      return;
+    }
+    if (runs.contains(file)) {
+      slot = file;
+      return;
+    }
+    warnings << QString("%1 (%2) is on your PATH but can't run in the sandbox, so %3: %4.").arg(name, file, instead, notStartingBecause(file));
+  };
+  check(found.rg, usable.rg, "ripgrep", "the search tools use grep and find instead");
+  check(found.fd, usable.fd, "fd", "the model isn't told to use it");
+  check(found.jq, usable.jq, "jq", "the model isn't told to use it");
+  return usable;
+}
+
 std::shared_ptr<Sandbox> Sandbox::none(const QString& reason) {
   return std::make_shared<NoSandbox>(reason, QStringList());
 }
@@ -579,7 +806,7 @@ std::shared_ptr<Sandbox> Sandbox::create(const SandboxOptions& options) {
                              "To run without a sandbox anyway (e.g. inside a container that already isolates it), pass --sandbox off.")
                          .arg(problem));
   }
-  return std::make_shared<BwrapSandbox>(options.network, options.limits, options.home, options.env);
+  return std::make_shared<BwrapSandbox>(options.network, options.limits, options.home, options.show, options.env);
 }
 
 QProcessEnvironment hostEnv() {

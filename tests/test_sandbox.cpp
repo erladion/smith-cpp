@@ -16,6 +16,7 @@
 
 #include <QElapsedTimer>
 #include <QProcess>
+#include <QStandardPaths>
 
 #include <unistd.h>
 
@@ -38,6 +39,8 @@ private Q_SLOTS:
   void hiddenSymlinksAreFollowed();
   void networkBlockedUnlessEnabled();
   void tmpIsPrivateAndKept();
+  void fastToolsMustStartInTheSandbox();
+  void hiddenProgramsSayHowToShowThem();
   void fileToolsGoThroughSandbox();
   void fileToolsReadSessionTmp();
   void fileToolsWriteSessionTmp();
@@ -228,6 +231,65 @@ void TestSandbox::networkBlockedUnlessEnabled() {
   const QString probe = QString("(exec 3<>/dev/tcp/127.0.0.1/%1) 2>/dev/null && echo connected || echo blocked").arg(server.port());
   QCOMPARE(sh(bwrap(), fake.project(), probe).content, QString("blocked"));
   QCOMPARE(sh(bwrap(true), fake.project(), probe).content, QString("connected"));
+}
+
+void TestSandbox::fastToolsMustStartInTheSandbox() {
+  REQUIRE_BWRAP();
+  FakeHome fake;
+  // As a module system can put ripgrep where the sandbox doesn't show it: /tmp is the sandbox's own.
+  TempDir hidden{"/tmp", "agent-fast-"};
+  const QString rg = hidden.file("rg");
+  write(rg, "#!/bin/sh\necho 'ripgrep 14.1.0'\n");
+  QFile::setPermissions(rg, QFile::permissions(rg) | QFileDevice::ExeOwner);
+  const QString bash = QStandardPaths::findExecutable("bash");
+  const FastTools found{rg, bash, {}};
+
+  // Without a sandbox, what's on PATH runs.
+  QStringList warnings;
+  const FastTools unsandboxed = runnableFastTools(*Sandbox::none(), found, fake.project(), warnings);
+  QCOMPARE(unsandboxed.rg, rg);
+  QVERIFY(warnings.isEmpty());
+
+  // In bwrap, a program that doesn't start there is left out, with the reason.
+  const FastTools usable = runnableFastTools(*bwrap(), found, fake.project(), warnings);
+  QCOMPARE(usable.rg, QString());
+  QCOMPARE(usable.fd, bash);
+  QCOMPARE(warnings.size(), 1);
+  QVERIFY_MATCH(warnings.first(), "^ripgrep \\(.*/rg\\) is on your PATH but can't run in the sandbox, so the search tools use grep and "
+                                  "find instead: the sandbox hides /tmp\\. To let commands use it, add \".*/agent-fast-\\w+\" to sandbox\\.show");
+}
+
+void TestSandbox::hiddenProgramsSayHowToShowThem() {
+  REQUIRE_BWRAP();
+  FakeHome fake;
+  // A module-style install: on PATH, in a folder the sandbox hides, with its library beside it.
+  TempDir apps{"/tmp", "agent-apps-"};
+  write(apps.file("tool/bin/smithprobe"), "#!/bin/sh\necho probe ran\n");
+  chmod(apps.file("tool/bin/smithprobe"), 0755);
+  write(apps.file("tool/lib/libprobe.so.1"), "");
+  EnvGuard path{"PATH", apps.file("tool/bin") + ":" + qEnvironmentVariable("PATH")};
+  EnvGuard libraries{"LD_LIBRARY_PATH", apps.file("tool/lib")};
+
+  const ToolResult failed = sh(bwrap(), fake.project(), "smithprobe");
+  QVERIFY_MATCH(failed.content, "\\[Sandbox: smithprobe is installed on this machine \\(.*/tool/bin/smithprobe\\), but the sandbox hides /tmp");
+  QVERIFY_MATCH(failed.notice, QString("^Commands can't run smithprobe: .* add \"%1\" to sandbox\\.show")
+                                   .arg(QRegularExpression::escape(apps.file("tool"))));
+
+  const auto library = bwrap()->explainFailure(
+      "smithprobe: error while loading shared libraries: libprobe.so.1: cannot open shared object file: No such file or directory", fake.project());
+  QVERIFY(library);
+  QVERIFY_MATCH(library->model, "smithprobe needs libprobe\\.so\\.1");
+  QVERIFY_MATCH(library->user, QString("add \"%1\" to sandbox\\.show").arg(QRegularExpression::escape(apps.file("tool/lib"))));
+
+  // Shown as the notice says, it runs.
+  SandboxOptions options;
+  options.show = QStringList{apps.file("tool")};
+  const auto shown = Sandbox::create(options);
+  QCOMPARE(sh(shown, fake.project(), "smithprobe").content, QString("probe ran"));
+  QVERIFY_MATCH(sh(shown, fake.project(), "touch " + apps.file("tool/new") + " 2>&1").content, "Read-only file system");
+  // But never the session's sockets.
+  options.show = QStringList{"/run/user/" + QString::number(::getuid())};
+  QVERIFY_MATCH(Sandbox::create(options)->warnings().join('\n'), "is skipped: /run/user holds your session's sockets");
 }
 
 void TestSandbox::tmpIsPrivateAndKept() {
@@ -527,8 +589,12 @@ void TestSandbox::failuresComeWithNotes() {
                 "\\[Exit code 1\\]\\n\\[Sandbox: only the working directory, /tmp and the private home folder are writable");
   QVERIFY_MATCH(sh(sandbox, layout.project, "cat ~/other/secret.txt").content, "\\[Sandbox: the home folder is hidden");
   QVERIFY2(!matches(sh(sandbox, layout.project, "cat nothing-here.txt").content, "\\[Sandbox"), "a plain missing file in the project is just that");
-  QVERIFY_MATCH(sandbox->explainFailure("curl: (6) Could not resolve host: example.com", layout.project).value_or(""), "network is off");
-  QCOMPARE(sandbox->explainFailure("error: expected ';'", layout.project), std::optional<QString>());
+  QVERIFY_MATCH(sandbox->explainFailure("curl: (6) Could not resolve host: example.com", layout.project).value_or(FailureNote{}).user,
+                "/network on");
+  QVERIFY(!sandbox->explainFailure("error: expected ';'", layout.project));
+  // A file in hidden home: the model is told, and the user how to show it.
+  QVERIFY_MATCH(sh(sandbox, layout.project, "cat ~/other/secret.txt").notice, "add \"~/other\" to sandbox\\.home\\.show");
+  QVERIFY(sh(sandbox, layout.project, "cat nothing-here.txt").notice.isEmpty());
 
   const QString notes = sandbox->promptNotes(layout.project).join('\n');
   QVERIFY_MATCH(notes, "Only the working directory, /tmp and the home folder \\(below\\) are writable");
@@ -797,7 +863,8 @@ void TestSandbox::containerSandbox() {
   QVERIFY_MATCH(sandbox
                     ->explainFailure("Error: This command has to be run with superuser privileges (under the root user on most systems). Permission denied",
                                      project)
-                    .value_or(""),
+                    .value_or(FailureNote{})
+                    .model,
                 "installing system packages isn't possible");
 
   // One container for the session: /tmp and the like last between commands.

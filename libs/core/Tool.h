@@ -47,6 +47,8 @@ struct ToolResult {
   std::optional<Diff> diff;
   // Pictures for the model. A tool result can only be text, so they go in a message after the results.
   QList<Image> images;
+  // For the user: what they can change so a failed call works (the sandbox hid a program). Shown once a session.
+  QString notice;
 
   static ToolResult error(const QString& content) { return ToolResult{content, true, std::nullopt}; }
 };

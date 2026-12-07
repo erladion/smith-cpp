@@ -42,7 +42,11 @@ Then run `smith` in a project folder, or `smith-desktop` for the window. To try 
 model, see [Trying it without a model](#trying-it-without-a-model).
 
 At run time Smith needs `bash`, and `bubblewrap` for the default sandbox. It uses `ripgrep`,
-`fd` and `jq` when they're installed.
+`fd` and `jq` when they're on your `PATH` and also run in the sandbox. One the sandbox keeps
+from starting, such as a module installed under `/mnt`, which it hides, is left out with a
+warning at startup that names the folder to add to `sandbox.show`, and the search tools use
+`grep` and `find` instead. In a container the
+search tools use the image's `grep` and `find`.
 
 ## Command-line options
 
@@ -179,6 +183,7 @@ optional; an unknown key or a wrong value stops Smith with a message saying wher
 | `sandbox.limits.cpus` | | A CPU limit per command, such as `2` or `0.5`. |
 | `sandbox.home.show` | `[]` | Folders in your home folder that commands can read, such as `"~/.m2"`. |
 | `sandbox.home.writable` | `[]` | Folders in your home folder that commands can write to, and that keep what they write. |
+| `sandbox.show` | `[]` | Folders that bwrap otherwise hides (under `/mnt`, `/media` or `/run`) that commands can read, such as a module tree in `"/mnt/apps/ripgrep"`. `/run/user` stays hidden. |
 | `sandbox.container.runtime` | `"podman"` | For `container`: `"podman"` or `"docker"`. |
 | `sandbox.container.image` | ubi9 | For `container`: the image (default `registry.access.redhat.com/ubi9/ubi:latest`). |
 | `sandbox.container.mounts` | `[]` | For `container`: more folders or files to mount, as `"src"`, `"src:ro"`, `"src:dst"` or `"src:dst:ro"`. |
@@ -531,7 +536,8 @@ By default every shell command, and the file tools, run under bubblewrap:
   read-only.
 - Your home folder is replaced by an empty one, apart from the project and the folders in
   `sandbox.home.show` and `sandbox.home.writable`. Credentials (`~/.ssh`, `~/.aws`, `~/.npmrc`,
-  ...) and Smith's own settings stay hidden even then. `/tmp`, `/run` and `/mnt` are empty.
+  ...) and Smith's own settings stay hidden even then. `/tmp`, `/run`, `/mnt` and `/media` are
+  empty, apart from the folders in `sandbox.show`, which commands can read.
 - `/tmp` is the session's own, kept between commands. `write_file` and `edit_file` can write
   scratch files there too; those aren't part of `/undo`.
 - The network is off until you turn it on (`--network`, `/network on`, or `sandbox.network`).
@@ -546,8 +552,18 @@ project that needs another distribution's tools. `--sandbox off` runs them witho
 Then every command asks unless a rule allows it, and commands still get only the short list of
 environment variables.
 
-When a command fails because something it needs is hidden, Smith tells the model so. The model
-can then ask you to share the folder instead of trying around it.
+When a command fails because of the sandbox, Smith tells the model so, so it doesn't try to
+"fix" code that was fine or get round it. Smith also shows you a warning saying what to change,
+once a session for each cause:
+
+- A program on your `PATH` in a folder the sandbox hides ("command not found"), or a library it
+  needs on `LD_LIBRARY_PATH` that is hidden: add the folder to `sandbox.show`, or to
+  `sandbox.home.show` for one in your home folder. The warning names the folder.
+- A file it looked for in a hidden folder: the same.
+- Writing outside the project: `sandbox.home.writable`, for a folder in your home folder.
+- The network: `/network on`.
+- In a container, a program the image doesn't have: add it to the image, or mount it with
+  `sandbox.container.mounts`.
 
 ### Files that run later
 

@@ -195,8 +195,10 @@ ToolResult takeScreenshot(const QJsonObject& input, const ToolContext& ctx, cons
     // The sandbox itself failed, or the script did before it got going.
     const QString shown = truncateLog(err.trimmed(), MAX_OUTPUT_CHARS);
     const auto note = sandbox->explainFailure(err, ctx.cwd);
-    return ToolResult::error(QString("The screenshot couldn't be taken (exit code %1).").arg(result.exitCode) +
-                             (shown.isEmpty() ? QString() : "\n\n" + shown) + (note ? "\n" + *note : QString()));
+    ToolResult failed = ToolResult::error(QString("The screenshot couldn't be taken (exit code %1).").arg(result.exitCode) +
+                                          (shown.isEmpty() ? QString() : "\n\n" + shown) + (note ? "\n" + note->model : QString()));
+    failed.notice = note ? note->user : QString();
+    return failed;
   }
   at = err.indexOf(STATUS, at);
   const int lineEnd = err.indexOf('\n', at);
@@ -222,7 +224,13 @@ ToolResult takeScreenshot(const QJsonObject& input, const ToolContext& ctx, cons
   const QRect area = drawnArea(screen);
   if (area.isEmpty()) {
     if (state == "exited") {
-      return ToolResult::error(withOutput(QString("The command ended (exit code %1) after %2 without showing anything.").arg(code, seconds(elapsed)), output));
+      // A program the sandbox hides, or one missing a library it hides, ends at once.
+      const auto note = code != "0" ? sandbox->explainFailure(output, ctx.cwd) : std::nullopt;
+      ToolResult failed = ToolResult::error(
+          withOutput(QString("The command ended (exit code %1) after %2 without showing anything.").arg(code, seconds(elapsed)), output) +
+          (note ? "\n" + note->model : QString()));
+      failed.notice = note ? note->user : QString();
+      return failed;
     }
     return ToolResult::error(withOutput(QString("Nothing appeared on the screen in %1. If it's slow to start, raise wait_ms; if it draws with OpenGL, it may "
                                                 "need software rendering to work here.")

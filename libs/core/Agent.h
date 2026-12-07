@@ -230,6 +230,8 @@ private:
   // With m_mutex held: drops what the turns so far left (undo points, plan mode's note, the session's changes).
   void forgetTurns();
   void emitEvent(const AgentEvent& event) const;
+  // A warning the user sees once with this agent, however many calls (its sub-agents' too) run into it.
+  void warnOnce(const QString& text);
   void interruptible(const CancelPtr& cancel, const std::function<void()>& work);
   void loop(const CancelPtr& cancel);
   void dropUnansweredImages(int index);
@@ -278,6 +280,10 @@ private:
   ToolList m_tools;
   QJsonArray m_apiTools;
   std::shared_ptr<AllowedTools> m_pAlwaysAllowed;
+
+  // What warnOnce has shown; tools run on several threads.
+  QMutex m_warnedMutex;
+  QSet<QString> m_warned;
 
   // Guards the state the UI thread reads while a turn runs.
   mutable QMutex m_mutex;

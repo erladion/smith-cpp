@@ -229,7 +229,7 @@ QStringList ContainerSandbox::promptNotes(const QString& project) const {
   };
 }
 
-std::optional<QString> ContainerSandbox::explainFailure(const QString& output, const QString&) const {
+std::optional<FailureNote> ContainerSandbox::explainFailure(const QString& output, const QString&) const {
   static const QRegularExpression readOnly("Read-only file system|EROFS");
   static const QRegularExpression needsRoot("Permission denied|must be root|requires root|You need to be root|are you root",
                                             QRegularExpression::CaseInsensitiveOption);
@@ -237,17 +237,31 @@ std::optional<QString> ContainerSandbox::explainFailure(const QString& output, c
       "Could not resolve host|Temporary failure in name resolution|Name or service not known|getaddrinfo (ENOTFOUND|EAI_AGAIN)|"
       "Network is unreachable|ENETUNREACH|Failed to establish a new connection|Could not resolve|no such host|Cannot download|Failed to connect to",
       QRegularExpression::CaseInsensitiveOption);
+  static const QRegularExpression notFound(R"(([\w.+-]+): command not found)");
   if (readOnly.match(output).hasMatch()) {
-    return QString("[Sandbox: the path above is read-only in the container (the .git folder, or a read-only mount). Write inside the working "
-                   "directory or the container's own folders instead.]");
+    return FailureNote{"[Sandbox: the path above is read-only in the container (the .git folder, or a read-only mount). Write inside the working "
+                       "directory or the container's own folders instead.]",
+                       {}};
   }
   if (!m_rootMapsToYou && needsRoot.match(output).hasMatch()) {
-    return QString("[Sandbox: commands run as the user's own account in this container (the container runtime runs as root here), so "
-                   "installing system packages isn't possible. Install into the working directory instead, or tell the user what's missing.]");
+    return FailureNote{"[Sandbox: commands run as the user's own account in this container (the container runtime runs as root here), so "
+                       "installing system packages isn't possible. Install into the working directory instead, or tell the user what's missing.]",
+                       "A command needed root in the container, where commands run as your own account. Install what's missing in the image instead."};
   }
   if (!network() && noNetwork.match(output).hasMatch()) {
-    return QString("[Sandbox: the network is off, so this couldn't download or connect. Don't work around it; tell the user they can turn it "
-                   "on with /network on (which starts a new container), or carry on without it.]");
+    return FailureNote{"[Sandbox: the network is off, so this couldn't download or connect. Don't work around it; tell the user they can turn it "
+                       "on with /network on (which starts a new container), or carry on without it.]",
+                       "A command needed the network, which is off in the container. /network on turns it on (with a new container)."};
+  }
+  const QRegularExpressionMatch missing = notFound.match(output);
+  if (missing.hasMatch()) {
+    const QString name = missing.captured(1);
+    const QString here = which(name);
+    return FailureNote{QString("[Sandbox: %1 isn't installed in the container's image. Don't try to install it: do without it, or tell the user, "
+                               "who can add it to the image.]")
+                           .arg(name),
+                       QString("Commands can't run %1: the container's image doesn't have it. Add it to the image%2.")
+                           .arg(name, here.isEmpty() ? QString() : QString(", or mount its folder (it's at %1 here) with sandbox.container.mounts").arg(here))};
   }
   return std::nullopt;
 }

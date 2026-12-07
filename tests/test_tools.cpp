@@ -4,6 +4,7 @@
 #include "TestUtil.h"
 
 #include "core/Config.h"
+#include "core/FileList.h"
 #include "core/CustomTools.h"
 #include "core/Jobs.h"
 #include "core/Prompt.h"
@@ -50,6 +51,7 @@ private Q_SLOTS:
   // fast tools
   void ripgrepRespectsGitignore();
   void fallsBackWithoutRipgrep();
+  void listFilesSaysWhenItCantRun();
   void promptSuggestsOnlyInstalledTools();
 
   // write protection
@@ -407,6 +409,20 @@ void TestTools::fallsBackWithoutRipgrep() {
   call(writeFileTool(), {{"path", "fallback/a.txt"}, {"content", "needle here\n"}});
   QVERIFY_MATCH(call(grepTool(), {{"pattern", "needle"}, {"path", "fallback"}}).content, "fallback/a\\.txt:1:needle here");
   QVERIFY_MATCH(call(globTool(), {{"pattern", "fallback/*.txt"}}).content, "fallback/a\\.txt");
+}
+
+void TestTools::listFilesSaysWhenItCantRun() {
+  const QString dir = m_pDir->path();
+  auto shell = [&](const QString& script) { return SpawnSpec{"sh", {"-c", script}, {}, dir, {}}; };
+  QVERIFY(!listFiles(SpawnSpec{"/nonexistent/rg", {}, {}, dir, {}}, dir, makeCancel()));
+  // As bwrap fails when the program isn't there: an error, and nothing listed.
+  QVERIFY(!listFiles(shell("echo 'bwrap: execvp rg: No such file or directory' >&2; exit 1"), dir, makeCancel()));
+  // ripgrep finding no files isn't a failure.
+  const auto none = listFiles(shell("exit 1"), dir, makeCancel());
+  QVERIFY(none && none->isEmpty());
+  const auto some = listFiles(shell("echo ./a.txt"), dir, makeCancel());
+  QVERIFY(some && some->size() == 1);
+  QCOMPARE(some->first().rel, QString("a.txt"));
 }
 
 void TestTools::promptSuggestsOnlyInstalledTools() {

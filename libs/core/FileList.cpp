@@ -65,12 +65,16 @@ QStringList findArgs() {
   return QStringList{".", "-mindepth", "1", "(", "-type", "d", "("} + skip + QStringList{")", "-prune", ")", "-o", "(", "!", "-type", "d", "-print", ")"};
 }
 
-QList<FileEntry> listFiles(const SpawnSpec& spec, const QString& base, const CancelPtr& cancel) {
+std::optional<QList<FileEntry>> listFiles(const SpawnSpec& spec, const QString& base, const CancelPtr& cancel) {
   RunOptions options;
   options.cancel = cancel;
   options.maxCapture = MAX_LISTING_CHARS;
   options.stopAtCapture = true;
   const ProcessResult result = runProcess(spec, options);
+  // An empty folder is an exit code with nothing said; a program that can't run (bwrap: execvp, a missing library) says why.
+  if (!result.started || (result.out.isEmpty() && result.exitCode != 0 && !result.err.trimmed().isEmpty())) {
+    return std::nullopt;
+  }
   QList<FileEntry> files;
   for (const QByteArray& raw : result.out.split('\n')) {
     if (raw.isEmpty()) {
@@ -87,12 +91,11 @@ QList<FileEntry> listFiles(const SpawnSpec& spec, const QString& base, const Can
 
 QStringList projectFiles(const QString& cwd, const CancelPtr& cancel, int limit) {
   const QString rg = fastTools().rg;
-  QList<FileEntry> entries;
+  std::optional<QList<FileEntry>> listed;
   if (!rg.isEmpty()) {
-    entries = listFiles(Sandbox::none()->programSpec(rg, ripgrepListArgs(), cwd, cwd), cwd, cancel);
-  } else {
-    entries = walk(cwd, cancel);
+    listed = listFiles(Sandbox::none()->programSpec(rg, ripgrepListArgs(), cwd, cwd), cwd, cancel);
   }
+  const QList<FileEntry> entries = listed ? *listed : walk(cwd, cancel);
   QStringList files;
   for (const FileEntry& entry : entries) {
     files << entry.rel;

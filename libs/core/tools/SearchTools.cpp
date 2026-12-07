@@ -50,14 +50,17 @@ QString fileCount(int n) {
 
 // Every file under `base`, as glob and list_files see them: listed inside the
 // sandbox when it's active, so hidden folders stay hidden; with ripgrep when
-// it's there (and not in a container), which also skips .gitignored files.
+// it runs there (not in a container), which also skips .gitignored files; if
+// it fails anyway, with find.
 QList<FileEntry> allFiles(const ToolContext& ctx, const std::shared_ptr<Sandbox>& sandbox, const QString& base) {
-  const QString rg = sandbox->type() == SandboxType::Container ? QString() : fastTools().rg;
+  const QString rg = sandbox->usableFastTools(ctx.cwd).rg;
   if (!rg.isEmpty()) {
-    return listFiles(sandbox->programSpec(rg, ripgrepListArgs(), ctx.cwd, base), base, ctx.cancel);
+    if (const auto files = listFiles(sandbox->programSpec(rg, ripgrepListArgs(), ctx.cwd, base), base, ctx.cancel)) {
+      return *files;
+    }
   }
   if (sandbox->active()) {
-    return listFiles(sandbox->programSpec("find", findArgs(), ctx.cwd, base), base, ctx.cancel);
+    return listFiles(sandbox->programSpec("find", findArgs(), ctx.cwd, base), base, ctx.cancel).value_or(QList<FileEntry>());
   }
   return walk(base, ctx.cancel);
 }
@@ -179,9 +182,9 @@ ToolDef grepTool() {
       target = ".";
     }
     const auto sandbox = searchSandbox(ctx, absolute);
-    // ripgrep when installed (much faster, respects .gitignore), else grep.
+    // ripgrep when it runs where the search does (much faster, respects .gitignore), else grep.
     // In a container, this machine's ripgrep isn't there; grep is.
-    const QString rg = sandbox->type() == SandboxType::Container ? QString() : fastTools().rg;
+    const QString rg = sandbox->usableFastTools(ctx.cwd).rg;
     auto search = [&](const QString& command, const QStringList& args) {
       try {
         return runSearch(sandbox->programSpec(command, args, ctx.cwd), ctx.cwd, ctx.cancel);

@@ -7,7 +7,6 @@
 #include "core/Process.h"
 #include "core/Prompt.h"
 #include "core/Reasoning.h"
-#include "core/Toolchain.h"
 #include "core/tools/Tools.h"
 #include "frontend/Worktrees.h"
 
@@ -226,6 +225,8 @@ std::shared_ptr<Runtime> Runtime::start(const LaunchOptions& options, const Canc
 
   runtime->m_project = runtime->loadProject(cwd);
   runtime->m_pSandbox->setReadOnlyPaths(visibleFolders(runtime->m_project));
+  // Checked now, so a fast tool the sandbox keeps from running is among the startup warnings.
+  runtime->m_pSandbox->usableFastTools(cwd);
   markWorktreeOpen(runtime->m_project.worktreeRoot);
   runtime->m_warnings = config.warnings + runtime->m_pSandbox->warnings() + runtime->m_project.warnings;
 
@@ -373,7 +374,7 @@ std::shared_ptr<Agent> Runtime::createAgent(const AgentHooks& hooks, const std::
   PromptExtras extras;
   extras.instructions = project.instructions;
   extras.skills = project.skills;
-  extras.fastTools = fastTools();
+  extras.fastTools = m_pSandbox->usableFastTools(project.cwd);
   extras.canAsk = bool(hooks.ask);
   extras.sandbox = m_pSandbox->promptNotes(project.cwd);
   extras.worktreeBranch = project.worktreeBranch;

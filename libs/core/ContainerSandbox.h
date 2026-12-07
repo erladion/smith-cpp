@@ -41,7 +41,7 @@ public:
   void moveFile(const QString& from, const QString& to, const QString& project) override;
   std::optional<SandboxPath> sandboxPath(const QString& path, const QString& project) override;
   QStringList promptNotes(const QString& project) const override;
-  std::optional<QString> explainFailure(const QString& output, const QString& project) const override;
+  std::optional<FailureNote> explainFailure(const QString& output, const QString& project) const override;
   void dispose() override;
 
 private:

@@ -86,7 +86,9 @@ ToolResult runShellCommand(const QString& command, int timeoutMs, const ToolCont
     // When it looks like the sandbox's doing, say so, or a model may "fix" code that was fine.
     const auto note = sandbox->explainFailure(output, ctx.cwd);
     const QString code = result.crashed ? QString("killed by a signal") : QString::number(result.exitCode);
-    return ToolResult::error(body + "\n\n[Exit code " + code + "]" + (note ? "\n" + *note : QString()));
+    ToolResult failed = ToolResult::error(body + "\n\n[Exit code " + code + "]" + (note ? "\n" + note->model : QString()));
+    failed.notice = note ? note->user : QString();
+    return failed;
   }
   return ToolResult{body};
 }
@@ -132,8 +134,10 @@ ToolDef bashTool(const std::shared_ptr<BackgroundJobs>& jobs) {
       const bool failed = read.status.exitCode != 0;
       const auto note = failed ? sandbox->explainFailure(read.output, ctx.cwd) : std::nullopt;
       const QString body = QString("Background job %1 %2 right away.").arg(job.id, describeJob(read.status)) +
-                           (shown.isEmpty() ? QString() : "\n\n" + shown) + (note ? "\n" + *note : QString());
-      return ToolResult{body, failed, std::nullopt};
+                           (shown.isEmpty() ? QString() : "\n\n" + shown) + (note ? "\n" + note->model : QString());
+      ToolResult result{body, failed, std::nullopt};
+      result.notice = note ? note->user : QString();
+      return result;
     }
     const QString head = QString("Started background job %1. Read its output with bash_output (id \"%1\"; wait_ms and until wait for it), and stop "
                                  "it with bash_kill when you're done.")

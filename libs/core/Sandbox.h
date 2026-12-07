@@ -2,6 +2,7 @@
 
 #include "core/Errors.h"
 #include "core/Process.h"
+#include "core/Toolchain.h"
 
 #include <QMutex>
 #include <QProcessEnvironment>
@@ -55,7 +56,17 @@ struct SandboxOptions {
   QStringList env;
   std::optional<Limits> limits;
   HomeView home;
+  // Folders outside your home that bwrap hides (under /mnt, /media, /run), shown read-only.
+  QStringList show;
   ContainerSettings container;
+};
+
+// Why a command failed, when it looks like the sandbox's doing.
+struct FailureNote {
+  // Goes after the output, for the model: what happened, so it doesn't "fix" what isn't broken.
+  QString model;
+  // For the user, once a session: what they can change so it works.
+  QString user;
 };
 
 // More than shell commands get, for one of your own tools (tool.json's "network" and "env").
@@ -94,7 +105,12 @@ public:
   QStringList readOnlyPaths() const;
   void setReadOnlyPaths(const QStringList& paths);
   // Problems with the settings worth telling the user about at startup.
-  QStringList warnings() const { return m_warnings; }
+  QStringList warnings() const;
+
+  // The faster tools found on this machine's PATH that commands here can run:
+  // in bwrap, those that start in it; in a container, none (its image has its
+  // own). Checked once, the first time; one that doesn't start adds a warning.
+  FastTools usableFastTools(const QString& project);
 
   // One line for the banner and approval prompts.
   virtual QString describe(const QString& project = {}) const = 0;
@@ -121,8 +137,8 @@ public:
   virtual std::optional<SandboxPath> sandboxPath(const QString& path, const QString& project) = 0;
   // What the model should know about where its commands run, for the system prompt.
   virtual QStringList promptNotes(const QString& project) const = 0;
-  // A note for the model when a failed command's output looks like the sandbox's doing.
-  virtual std::optional<QString> explainFailure(const QString& output, const QString& project) const = 0;
+  // Notes for the model and the user when a failed command's output looks like the sandbox's doing.
+  virtual std::optional<FailureNote> explainFailure(const QString& output, const QString& project) const = 0;
   // Stops and removes what it started (containers, temp folders); also done at exit.
   virtual void dispose() = 0;
 
@@ -135,7 +151,16 @@ protected:
   mutable QMutex m_mutex;
   QStringList m_readOnlyPaths;
   QStringList m_warnings;
+
+private:
+  // Held while checking, so calls from several threads check only once.
+  QMutex m_fastToolsMutex;
+  std::optional<FastTools> m_fastTools;
 };
+
+// Which of `found` start in `sandbox` (see Sandbox::usableFastTools); `warnings`
+// gets a line for each that doesn't, saying why when it can tell.
+FastTools runnableFastTools(Sandbox& sandbox, const FastTools& found, const QString& project, QStringList& warnings);
 
 // The environment for programs Smith itself runs (git, bwrap, the container runtime): everything but Smith's own keys.
 QProcessEnvironment hostEnv();

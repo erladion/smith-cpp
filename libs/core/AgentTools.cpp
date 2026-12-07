@@ -145,6 +145,11 @@ ToolResult Agent::runSubagent(const TaskInput& input, const CancelPtr& cancel) {
         shown.summary = QString("%1 › %2").arg(description, end->summary);
         emitEvent(shown);
       }
+    } else if (const auto* notice = std::get_if<Event::Notice>(&event)) {
+      // Its warnings (the sandbox hid a program) reach the user, once for all sub-agents.
+      if (notice->level == NoticeLevel::Warn) {
+        warnOnce(notice->text);
+      }
     } else if (const auto* done = std::get_if<Event::Done>(&event)) {
       reason = done->reason;
     } else if (std::holds_alternative<Event::Usage>(event)) {
@@ -315,7 +320,21 @@ ToolResult Agent::runTool(const ToolCall& call, const CancelPtr& cancel) {
   log(result.isError ? "error" : "ok", result.content, clock.elapsed());
 
   emitEvent(Event::ToolEnd{call.id, tool->name, summary, result.content, result.isError, result.diff});
+  if (!result.notice.isEmpty()) {
+    warnOnce(result.notice);
+  }
   return result;
+}
+
+void Agent::warnOnce(const QString& text) {
+  {
+    QMutexLocker lock(&m_warnedMutex);
+    if (m_warned.contains(text)) {
+      return;
+    }
+    m_warned.insert(text);
+  }
+  emitEvent(Event::Notice{NoticeLevel::Warn, text});
 }
 
 bool Agent::changes(const ToolDef& tool, const QJsonObject& args) {

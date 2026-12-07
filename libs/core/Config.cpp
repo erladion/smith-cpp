@@ -196,7 +196,7 @@ QString homePath(const QString& path) {
 
 SandboxConfig sandboxConfig(const QJsonObject& raw, Checker& check) {
   const QString at = "sandbox";
-  check.strict(raw, {"type", "network", "env", "limits", "home", "container", "projects"}, at);
+  check.strict(raw, {"type", "network", "env", "limits", "home", "show", "container", "projects"}, at);
   SandboxConfig config;
   config.container.image = DEFAULT_IMAGE;
 
@@ -246,6 +246,9 @@ SandboxConfig sandboxConfig(const QJsonObject& raw, Checker& check) {
     for (const QString& dir : check.strings(*home, "writable", at + ".home").value_or(QStringList())) {
       config.home.writable << homePath(dir);
     }
+  }
+  for (const QString& dir : check.strings(raw, "show", at).value_or(QStringList())) {
+    config.show << homePath(dir);
   }
   if (const auto container = check.object(raw, "container", at)) {
     const QString path = at + ".container";

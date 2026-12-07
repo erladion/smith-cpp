@@ -70,6 +70,7 @@ private Q_SLOTS:
   void loopingResponsesAreStopped();
   void repeatedToolCallsAreStopped();
   void repeatsStillCountAfterCompacting();
+  void toolNoticesShowOnce();
   void longSummariesAreShortened();
   void compactAtComesFromTheConfig();
 
@@ -425,6 +426,35 @@ void TestAgent::readOnlyCallsRunInParallel() {
   QVERIFY2(startA < endB && startB < endA, "the two runs overlapped");
   QCOMPARE(toolResults(m_pFake->requests()[1]), QStringList({"done first", "done second"}));
   QCOMPARE(m_pFake->requests()[0].value("parallel_tool_calls").toBool(), true);
+}
+
+void TestAgent::toolNoticesShowOnce() {
+  ToolDef blocked;
+  blocked.name = "blocked";
+  blocked.description = "test";
+  blocked.schema = Schema::object({}, {});
+  blocked.readOnly = true;
+  blocked.run = [](const QJsonObject&, const ToolContext&) {
+    ToolResult result = ToolResult::error("rg: command not found");
+    result.notice = "Commands can't run rg. Add it to sandbox.show.";
+    return result;
+  };
+  m_pFake->setScript({
+      FakeServer::stream({FakeServer::callDelta(0, "c1", "blocked", {}), FakeServer::callDelta(1, "c2", "blocked", {})}, "tool_calls"),
+      FakeServer::stream({FakeServer::callDelta(0, "c3", "blocked", {})}, "tool_calls"),
+      FakeServer::text("ok"),
+  });
+  auto h = make(ApprovalDecision::Allow, [&](AgentOptions& options, Harness&) { options.tools << blocked; });
+  h->agent->send("go", makeCancel());
+
+  int shown = 0;
+  for (const AgentEvent& event : h->events) {
+    const auto* notice = std::get_if<Event::Notice>(&event);
+    shown += notice && notice->level == NoticeLevel::Warn && notice->text.contains("sandbox.show") ? 1 : 0;
+  }
+  QCOMPARE(shown, 1);
+  // The model gets only the output; the notice is for the user.
+  QVERIFY_NO_MATCH(toolResults(m_pFake->requests()[1]).join('\n'), "sandbox\\.show");
 }
 
 void TestAgent::parallelCallsAreCapped() {
